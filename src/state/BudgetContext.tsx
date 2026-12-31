@@ -3,16 +3,19 @@ import type { ReactNode } from 'react';
 import type { AppData, DebtInput, ExpenseInput, FixedInput, ISODate, PlannedInput, Settings } from '../types';
 import { summarizeBudget } from '../lib/budget';
 import type { BudgetSummary } from '../lib/budget';
-import { localTodayISO } from '../lib/dates';
+import { isValidISODate, localTodayISO } from '../lib/dates';
 import { round2 } from '../lib/format';
 import { createId } from '../lib/id';
 import type { ResetScope, ResetSnapshot } from '../lib/reset';
-import { RESET_SCOPES, applyReset, clearResetSnapshot, loadResetSnapshot, saveResetSnapshot } from '../lib/reset';
+import { applyReset, clearResetSnapshot, loadResetSnapshot, saveResetSnapshot } from '../lib/reset';
 import { STORAGE_KEY, getBrowserStorage, loadData, migrate, sanitizeData, saveData } from '../lib/storage';
+import type { Message } from '../lib/messages';
+import { msg } from '../lib/messages';
 
 export interface Notice {
   tone: 'info' | 'warning' | 'error';
-  text: string;
+  /** Gösterim anında etkin dilde çözülür; dil değişince bildirim de çevrilir. */
+  messages: Message[];
 }
 
 type ListKey = 'expenses' | 'planned' | 'fixed' | 'debts';
@@ -52,7 +55,8 @@ interface BudgetStore {
   undoReset(): void;
   /** Geri alınabilir son sıfırlama; yoksa null. */
   lastReset: ResetSnapshot | null;
-  importData(raw: unknown): string;
+  /** Yedeği içe aktarır; kullanıcıya gösterilecek özeti döner. */
+  importData(raw: unknown): Message[];
 }
 
 const BudgetContext = createContext<BudgetStore | null>(null);
@@ -72,8 +76,19 @@ function clean<T extends object>(input: T): T {
   return out as T;
 }
 
+/**
+ * Yalnızca geliştirme modunda: adresteki `?today=YYYY-MM-DD` "bugün" yerine geçer (ör. örnek veriyi
+ * belli bir tarihte görmek için). Üretim derlemesinde `import.meta.env.DEV` false olduğundan devre dışıdır.
+ */
+function devTodayOverride(): ISODate | null {
+  if (!import.meta.env.DEV) return null;
+  const v = new URLSearchParams(window.location.search).get('today');
+  return v && isValidISODate(v) ? v : null;
+}
+
 /** Gün değiştiğinde (gece yarısı, sekmeye dönüldüğünde) "bugün"ü günceller. */
 function useToday(): ISODate {
+  const override = devTodayOverride();
   const [today, setToday] = useState(localTodayISO);
   useEffect(() => {
     const tick = () => setToday((prev) => (localTodayISO() === prev ? prev : localTodayISO()));
@@ -86,7 +101,7 @@ function useToday(): ISODate {
       window.removeEventListener('focus', tick);
     };
   }, []);
-  return today;
+  return override ?? today;
 }
 
 export function BudgetProvider({ children }: { children: ReactNode }) {
@@ -100,8 +115,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const lastResetRef = useRef(lastReset);
   lastResetRef.current = lastReset;
   const [notice, setNotice] = useState<Notice | null>(() => {
-    if (!persistent) return { tone: 'warning', text: 'Tarayıcı depolaması kullanılamıyor (gizli mod olabilir). Veriler sayfa kapanınca kaybolur.' };
-    if (initial.message) return { tone: initial.status === 'corrupted' ? 'error' : 'warning', text: initial.message };
+    if (!persistent) return { tone: 'warning', messages: [msg('notices.storageUnavailable')] };
+    if (initial.messages?.length) return { tone: initial.status === 'corrupted' ? 'error' : 'warning', messages: initial.messages };
     return null;
   });
 
@@ -114,7 +129,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       return;
     }
     const res = saveData(storage, data);
-    if (!res.ok) setNotice({ tone: 'error', text: res.error });
+    if (!res.ok) setNotice({ tone: 'error', messages: [res.error] });
   }, [data, storage]);
 
   // Başka sekmede yapılan değişiklikleri yansıt.
@@ -173,14 +188,14 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       updateSettings: (patch: Partial<Settings>) => setData((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
       completeSetup: (draft: AppData) => {
         setData({ ...draft, setupCompleted: true });
-        setNotice({ tone: 'info', text: 'Bütçe planınız hazır. Tüm değerleri “Bütçe Planı” sayfasından istediğiniz zaman düzenleyebilirsiniz.' });
+        setNotice({ tone: 'info', messages: [msg('notices.setupComplete')] });
       },
       reset: (scope: ResetScope) => {
         const current = dataRef.current;
         const snapshot = saveResetSnapshot(storage, current, scope) ?? { scope, savedAt: new Date().toISOString(), data: current };
         setLastReset(snapshot);
         setData(applyReset(current, scope));
-        setNotice({ tone: 'info', text: `“${RESET_SCOPES[scope].label}” uygulandı. Ayarlar’dan geri alabilirsiniz.` });
+        setNotice({ tone: 'info', messages: [msg('notices.resetApplied', { scope: msg(`reset.scopes.${scope}.label`) })] });
       },
       undoReset: () => {
         const snapshot = lastResetRef.current;
@@ -188,16 +203,19 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setData(snapshot.data);
         clearResetSnapshot(storage);
         setLastReset(null);
-        setNotice({ tone: 'info', text: 'Son sıfırlama geri alındı; veriler önceki hâline döndü.' });
+        setNotice({ tone: 'info', messages: [msg('notices.resetUndone')] });
       },
       importData: (raw: unknown) => {
         const envelope = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
         const res = sanitizeData(migrate(envelope).data);
         setData({ ...res.data, setupCompleted: true });
-        return (
-          `${res.data.expenses.length} harcama, ${res.data.fixed.length} sabit gider, ${res.data.debts.length} borç ve ${res.data.planned.length} planlanan harcama içe aktarıldı.` +
-          (res.droppedItems ? ` ${res.droppedItems} geçersiz kayıt atlandı.` : '')
-        );
+        const summary = msg('notices.imported', {
+          expenses: res.data.expenses.length,
+          fixed: res.data.fixed.length,
+          debts: res.data.debts.length,
+          planned: res.data.planned.length,
+        });
+        return res.droppedItems ? [summary, msg('notices.importDropped', { count: res.droppedItems })] : [summary];
       },
     };
   }, [storage]);
@@ -214,6 +232,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
 export function useBudget(): BudgetStore {
   const ctx = useContext(BudgetContext);
-  if (!ctx) throw new Error('useBudget, BudgetProvider içinde kullanılmalıdır.');
+  if (!ctx) throw new Error('useBudget must be used within a BudgetProvider.');
   return ctx;
 }

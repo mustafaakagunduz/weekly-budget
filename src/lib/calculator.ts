@@ -10,6 +10,9 @@
  *   %50       → 0,5
  */
 
+import { getActiveLanguage, getIntlLocale } from './locale';
+import { decimalSeparator } from './format';
+
 export const OPERATORS = ['+', '−', '×', '÷'] as const;
 export type Operator = (typeof OPERATORS)[number];
 
@@ -160,21 +163,39 @@ export function resultToExpression(value: number): string {
   return s.replace('-', '−');
 }
 
-const resultFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 8 });
-
-export function formatResult(value: number): string {
-  return resultFmt.format(value);
+const resultFormatters = new Map<string, Intl.NumberFormat>();
+const intFormatters = new Map<string, Intl.NumberFormat>();
+function cached(map: Map<string, Intl.NumberFormat>, opts: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const locale = getIntlLocale();
+  let f = map.get(locale);
+  if (!f) {
+    f = new Intl.NumberFormat(locale, opts);
+    map.set(locale, f);
+  }
+  return f;
 }
 
-/** İfadeyi Türkçe biçimde gösterir: "1250.5+10%" → "1.250,5 + %10" */
+export function formatResult(value: number): string {
+  return cached(resultFormatters, { maximumFractionDigits: 8 }).format(value);
+}
+
+/**
+ * İfadeyi etkin dilin biçiminde gösterir:
+ *   tr: "1250.5+10%" → "1.250,5 + %10"
+ *   en: "1250.5+10%" → "1,250.5 + 10%"
+ */
 export function formatExpression(expr: string): string {
+  const lang = getActiveLanguage();
+  const sep = decimalSeparator(lang);
+  const intFmt = cached(intFormatters, {});
   return expr
     .replace(/(−?)(\d*\.?\d*)(%?)/g, (match, sign: string, n: string, pct: string) => {
       if (!n) return match;
       const [int = '', frac] = n.split('.');
-      const intFmt = int ? new Intl.NumberFormat('tr-TR').format(Number(int)) : '0';
-      const body = frac !== undefined ? `${intFmt},${frac}` : intFmt;
-      return `${sign}${pct ? '%' : ''}${body}`;
+      const intPart = int ? intFmt.format(Number(int)) : '0';
+      const body = frac !== undefined ? `${intPart}${sep}${frac}` : intPart;
+      if (!pct) return `${sign}${body}`;
+      return lang === 'tr' ? `${sign}%${body}` : `${sign}${body}%`;
     })
-    .replace(/([+×÷])|(?<=[\d,%])−/g, (op) => ` ${op} `);
+    .replace(/([+×÷])|(?<=[\d,.%])−/g, (op) => ` ${op} `);
 }

@@ -6,31 +6,15 @@ import type { AppData } from '../types';
 import { createInitialData } from './defaults';
 import type { StorageLike } from './storage';
 import { STORAGE_KEY, migrate, sanitizeData, serializeData } from './storage';
+import type { Message } from './messages';
+import { msg } from './messages';
 
 export type ResetScope = 'expenses' | 'planned' | 'plan' | 'all';
 
-export const RESET_SCOPES: Record<ResetScope, { label: string; description: string; confirm: string }> = {
-  expenses: {
-    label: 'Harcamaları sil',
-    description: 'Gerçekleşen tüm harcamalar silinir. Bütçe planı ve planlanan harcamalar korunur.',
-    confirm: 'Harcamaları sil',
-  },
-  planned: {
-    label: 'Planlanan harcamaları sil',
-    description: 'Tüm planlanan harcamalar silinir. Gerçek harcamalar ve bütçe planı korunur.',
-    confirm: 'Planları sil',
-  },
-  plan: {
-    label: 'Bütçe planını temizle',
-    description: 'Gelir, sabit giderler, borçlar ve birikim hedefi sıfırlanır; dönem varsayılana döner. Harcamalar ve planlar korunur.',
-    confirm: 'Planı sıfırla',
-  },
-  all: {
-    label: 'Her şeyi sıfırla',
-    description: 'Tüm kayıtlar ve ayarlar silinir; uygulama ilk açılıştaki gibi boş başlar ve kurulum yeniden açılır.',
-    confirm: 'Her şeyi sıfırla',
-  },
-};
+/** Sıfırlama kapsamları (gösterim sırası). Ad, açıklama ve onay metni: reset.scopes.<kapsam>.* */
+export const RESET_SCOPES: readonly ResetScope[] = ['expenses', 'planned', 'plan', 'all'];
+
+export const isResetScope = (v: unknown): v is ResetScope => typeof v === 'string' && (RESET_SCOPES as readonly string[]).includes(v);
 
 export function applyReset(data: AppData, scope: ResetScope): AppData {
   const initial = createInitialData();
@@ -47,16 +31,16 @@ export function applyReset(data: AppData, scope: ResetScope): AppData {
 }
 
 /** Sıfırlamanın kaç kaydı etkileyeceği (onay penceresinde gösterilir). */
-export function describeResetImpact(data: AppData, scope: ResetScope): string {
+export function describeResetImpact(data: AppData, scope: ResetScope): Message {
   switch (scope) {
     case 'expenses':
-      return `${data.expenses.length} harcama silinecek.`;
+      return msg('reset.impact.expenses', { count: data.expenses.length });
     case 'planned':
-      return `${data.planned.length} planlanan harcama silinecek.`;
+      return msg('reset.impact.planned', { count: data.planned.length });
     case 'plan':
-      return `${data.fixed.length} sabit gider ve ${data.debts.length} borç kaydı, gelir ve birikim ayarlarıyla birlikte sıfırlanacak.`;
+      return msg('reset.impact.plan', { fixed: data.fixed.length, debts: data.debts.length });
     case 'all':
-      return `${data.expenses.length} harcama, ${data.planned.length} plan, ${data.fixed.length} sabit gider ve ${data.debts.length} borç silinecek; kurulum baştan başlayacak.`;
+      return msg('reset.impact.all', { expenses: data.expenses.length, planned: data.planned.length, fixed: data.fixed.length, debts: data.debts.length });
   }
 }
 
@@ -86,7 +70,7 @@ export function loadResetSnapshot(storage: StorageLike): ResetSnapshot | null {
     const raw = storage.getItem(RESET_SNAPSHOT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { scope?: unknown; savedAt?: unknown; envelope?: unknown };
-    if (typeof parsed.scope !== 'string' || !(parsed.scope in RESET_SCOPES)) return null;
+    if (typeof parsed.scope !== 'string' || !isResetScope(parsed.scope)) return null;
     if (typeof parsed.savedAt !== 'string' || typeof parsed.envelope !== 'object' || parsed.envelope === null) return null;
     const { data } = sanitizeData(migrate(parsed.envelope as Record<string, unknown>).data);
     return { scope: parsed.scope as ResetScope, savedAt: parsed.savedAt, data: { ...data, setupCompleted: true } };

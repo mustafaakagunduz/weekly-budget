@@ -21,6 +21,7 @@ export function createInitialSettings(): Settings {
     income: { monthlySalary: 0, salaryMonths: 12, payFrequency: 'monthly', extraMonthlyIncome: 0, extraIncomeMonths: 12 },
     savingsTarget: 0,
     startingBalance: 0,
+    surplusMode: 'distribute',
   };
 }
 

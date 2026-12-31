@@ -30,6 +30,7 @@ export function createExampleData(today: string): AppData {
     income: { monthlySalary: 50_000, salaryMonths: 12, payFrequency: 'monthly', extraMonthlyIncome: 0, extraIncomeMonths: 12 },
     savingsTarget: 100_000,
     startingBalance: 12_803,
+    surplusMode: 'distribute',
   };
 
   const debt = (name: string, kind: DebtKind, amount: number, total: number, remaining: number): Debt => ({
@@ -67,19 +68,19 @@ export function createExampleData(today: string): AppData {
   return {
     setupCompleted: true,
     settings,
-    fixed: [{ id: createId(), name: 'Kira', kind: 'rent', amount: 15_000, frequency: 'monthly', startDate: start, createdAt: now, updatedAt: now }],
+    fixed: [{ id: createId(), name: 'Rent', kind: 'rent', amount: 15_000, frequency: 'monthly', startDate: start, createdAt: now, updatedAt: now }],
     debts: [
-      debt('İhtiyaç kredisi', 'loan', 4_000, 24, 12),
-      debt('Kredi kartı taksitleri', 'creditCard', 2_000, 9, 6),
-      debt('Araç taksiti', 'vehicle', 1_500, 12, 5),
+      debt('Consumer loan', 'loan', 4_000, 24, 12),
+      debt('Credit card instalments', 'creditCard', 2_000, 9, 6),
+      debt('Vehicle instalment', 'vehicle', 1_500, 12, 5),
     ],
     expenses: [
-      expense('Market alışverişi', 2_450, 0, 'groceries'),
-      expense('Restoran', 1_280, 1, 'restaurants'),
-      expense('Ulaşım', 650, 1, 'transport'),
-      expense('Yılbaşı hediyeleri', 5_200, 2, 'shopping'),
-      expense('Kulaklık', 3_223, 3, 'tech'),
+      expense('Groceries', 2_450, 0, 'groceries'),
+      expense('Restaurant', 1_280, 1, 'restaurants'),
+      expense('Transport', 650, 1, 'transport'),
+      expense('New Year gifts', 5_200, 2, 'shopping'),
+      expense('Headphones', 3_223, 3, 'tech'),
     ],
-    planned: [planned('Tatil', 25_000, 'travel'), planned('Yeni telefon', 40_000, 'tech'), planned('Elektronik', 15_000, 'tech')],
+    planned: [planned('Holiday', 25_000, 'travel'), planned('New phone', 40_000, 'tech'), planned('Electronics', 15_000, 'tech')],
   };
 }

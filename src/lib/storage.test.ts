@@ -36,6 +36,27 @@ describe('LocalStorage kalıcılığı', () => {
     expect(r.data.expenses).toHaveLength(1);
   });
 
+  it('surplusMode alanı olmayan eski kayıt onarılmış sayılmaz, varsayılan dağıtım kullanılır', () => {
+    const mine = { ...createInitialData(), setupCompleted: true };
+    const { surplusMode: _drop, ...oldSettings } = mine.settings;
+    const s = createMemoryStorage({ [STORAGE_KEY]: serializeData({ ...mine, settings: oldSettings } as never) });
+    const r = loadData(s);
+    expect(r.status).toBe('loaded');
+    expect(r.data.settings.surplusMode).toBe('distribute');
+  });
+
+  it('aktarma modu kaydedilir; geçersiz değer varsayılana döner', () => {
+    const mine = { ...createInitialData(), setupCompleted: true };
+    mine.settings.surplusMode = 'carry';
+    const s = createMemoryStorage();
+    saveData(s, mine);
+    expect(loadData(s).data.settings.surplusMode).toBe('carry');
+    const bad = createMemoryStorage({ [STORAGE_KEY]: serializeData({ ...mine, settings: { ...mine.settings, surplusMode: 'xyz' } } as never) });
+    const r = loadData(bad);
+    expect(r.status).toBe('repaired');
+    expect(r.data.settings.surplusMode).toBe('distribute');
+  });
+
   it('kaydet → oku döngüsü veriyi aynen korur', () => {
     const s = createMemoryStorage();
     const data = createExampleData(TODAY);

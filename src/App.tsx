@@ -10,18 +10,20 @@ import { PlannedPage } from './pages/PlannedPage';
 import { WeeklyPage } from './pages/WeeklyPage';
 import { PlanPage } from './pages/PlanPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { formatMoney, formatWeeks } from './lib/format';
+import { formatMoney, formatWeeks, weeksCount } from './lib/format';
+import { translateMessage, useI18n } from './i18n/react';
 import { IconButton, cx } from './components/ui';
 
 export type Route = 'dashboard' | 'expenses' | 'planned' | 'weekly' | 'plan' | 'settings';
 
-const NAV: Array<{ id: Route; label: string; short: string; icon: LucideIcon }> = [
-  { id: 'dashboard', label: 'Panel', short: 'Panel', icon: LayoutDashboard },
-  { id: 'expenses', label: 'Harcamalar', short: 'Harcama', icon: Receipt },
-  { id: 'planned', label: 'Planlanan harcamalar', short: 'Plan', icon: CalendarCheck },
-  { id: 'weekly', label: 'Haftalık görünüm', short: 'Haftalık', icon: CalendarRange },
-  { id: 'plan', label: 'Bütçe planı', short: 'Bütçe', icon: Landmark },
-  { id: 'settings', label: 'Ayarlar', short: 'Ayarlar', icon: SettingsIcon },
+/** Menü öğeleri. Etiketler: nav.<id>.label (uzun) ve nav.<id>.short (mobil alt menü). */
+const NAV: Array<{ id: Route; icon: LucideIcon }> = [
+  { id: 'dashboard', icon: LayoutDashboard },
+  { id: 'expenses', icon: Receipt },
+  { id: 'planned', icon: CalendarCheck },
+  { id: 'weekly', icon: CalendarRange },
+  { id: 'plan', icon: Landmark },
+  { id: 'settings', icon: SettingsIcon },
 ];
 
 function readRoute(): Route {
@@ -46,15 +48,16 @@ function useHashRoute(): [Route, (r: Route) => void] {
 /** Kenar çubuğu içeriği: masaüstünde sabit, mobilde çekmece içinde kullanılır. */
 function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: Route) => void }) {
   const { data, summary } = useBudget();
+  const { t } = useI18n();
   return (
     <>
       <div className="mb-8 flex items-center gap-2.5 px-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 text-emerald-950">
           <PiggyBank size={17} />
         </span>
-        <span className="text-[15px] font-semibold tracking-tight text-zinc-50">Bütçem</span>
+        <span className="text-[15px] font-semibold tracking-tight text-zinc-50">{t('app.name')}</span>
       </div>
-      <nav className="space-y-1" aria-label="Ana menü">
+      <nav className="space-y-1" aria-label={t('app.mainMenu')}>
         {NAV.map((n) => (
           <button
             key={n.id}
@@ -67,16 +70,16 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: R
             )}
           >
             <n.icon size={17} strokeWidth={1.8} />
-            {n.label}
+            {t(`nav.${n.id}.label`)}
           </button>
         ))}
       </nav>
       <div className="mt-auto rounded-2xl border border-white/[0.06] bg-black/20 p-4">
-        <p className="text-xs text-zinc-500">Haftalık hak</p>
+        <p className="text-xs text-zinc-500">{t('app.weeklyAllowance')}</p>
         <p className={cx('mt-1 text-xl font-semibold tabular-nums', (summary.weeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
           {summary.weeklyAllowance === null ? '—' : formatMoney(summary.weeklyAllowance, data.settings.currency)}
         </p>
-        <p className="mt-0.5 text-[11px] text-zinc-600">{formatWeeks(summary.remainingWeeks)} hafta kaldı</p>
+        <p className="mt-0.5 text-[11px] text-zinc-600">{t('app.weeksLeft', { weeks: formatWeeks(summary.remainingWeeks), count: weeksCount(summary.remainingWeeks) })}</p>
       </div>
     </>
   );
@@ -84,6 +87,7 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: R
 
 function Shell() {
   const { data, summary, today, notice, setNotice, completeSetup } = useBudget();
+  const { t } = useI18n();
   const [route, navigate] = useHashRoute();
   const [wizardOpen, setWizardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -146,13 +150,13 @@ function Shell() {
         <aside
           id="mobile-menu"
           inert={!menuOpen}
-          aria-label="Yan menü"
+          aria-label={t('app.sideMenu')}
           className={cx(
             'absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-white/[0.08] bg-surface px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 shadow-2xl transition-transform duration-200 ease-out',
             menuOpen ? 'translate-x-0' : '-translate-x-full',
           )}
         >
-          <IconButton label="Menüyü kapat" onClick={() => setMenuOpen(false)} className="absolute right-3 top-4">
+          <IconButton label={t('app.closeMenu')} onClick={() => setMenuOpen(false)} className="absolute right-3 top-4">
             <X size={18} />
           </IconButton>
           <SidebarContent
@@ -169,7 +173,7 @@ function Shell() {
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.06] bg-canvas/85 px-4 py-3 backdrop-blur lg:hidden">
         <div className="flex items-center gap-2">
           <IconButton
-            label="Menüyü aç"
+            label={t('app.openMenu')}
             onClick={() => setMenuOpen(true)}
             aria-expanded={menuOpen}
             aria-controls="mobile-menu"
@@ -180,10 +184,10 @@ function Shell() {
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500 text-emerald-950">
             <PiggyBank size={15} />
           </span>
-          <span className="text-sm font-semibold text-zinc-50">Bütçem</span>
+          <span className="text-sm font-semibold text-zinc-50">{t('app.name')}</span>
         </div>
         <div className="text-right">
-          <p className="text-[10px] uppercase tracking-wider text-zinc-500">Haftalık hak</p>
+          <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('app.weeklyAllowance')}</p>
           <p className={cx('text-sm font-semibold tabular-nums', (summary.weeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
             {summary.weeklyAllowance === null ? '—' : formatMoney(summary.weeklyAllowance, data.settings.currency)}
           </p>
@@ -199,8 +203,8 @@ function Shell() {
               notice.tone === 'error' ? 'border-rose-500/25 bg-rose-500/10 text-rose-200' : notice.tone === 'warning' ? 'border-amber-500/20 bg-amber-500/10 text-amber-100' : 'border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-100',
             )}
           >
-            <p>{notice.text}</p>
-            <IconButton label="Kapat" onClick={() => setNotice(null)} className="-my-1 shrink-0">
+            <p>{notice.messages.map((m) => translateMessage(t, m)).join(' ')}</p>
+            <IconButton label={t('common.close')} onClick={() => setNotice(null)} className="-my-1 shrink-0">
               <X size={15} />
             </IconButton>
           </div>
@@ -211,7 +215,7 @@ function Shell() {
       <FloatingCalculator />
 
       {/* Mobil alt menü */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-white/[0.06] bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="Ana menü">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-white/[0.06] bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label={t('app.mainMenu')}>
         {NAV.map((n) => (
           <button
             key={n.id}
@@ -221,7 +225,7 @@ function Shell() {
             className={cx('flex flex-col items-center gap-1 py-2.5 text-[10px]', route === n.id ? 'text-emerald-300' : 'text-zinc-500')}
           >
             <n.icon size={19} strokeWidth={1.8} />
-            {n.short}
+            {t(`nav.${n.id}.short`)}
           </button>
         ))}
       </nav>

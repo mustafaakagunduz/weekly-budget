@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { CalendarCheck, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { PlannedExpense } from '../types';
 import { useBudget } from '../state/BudgetContext';
-import { getCategory } from '../lib/categories';
 import { formatISODate, toISODate } from '../lib/dates';
 import { formatMoney } from '../lib/format';
+import { useI18n } from '../i18n/react';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { ExpenseForm, PlannedForm } from '../components/forms';
 import { Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, cx } from '../components/ui';
 
 export function PlannedPage() {
   const { data, summary: s, today, addPlanned, updatePlanned, deletePlanned, convertPlanned } = useBudget();
+  const { t } = useI18n();
   const c = data.settings.currency;
   const money = (v: number) => formatMoney(v, c);
   const [editing, setEditing] = useState<PlannedExpense | 'new' | null>(null);
@@ -23,32 +24,32 @@ export function PlannedPage() {
   return (
     <div>
       <PageHeader
-        title="Planlanan harcamalar"
-        description="Gelecekteki büyük harcamalar. Gerçekleşene kadar bütçeden düşülmez."
+        title={t('planned.title')}
+        description={t('planned.description')}
         action={
           <Button variant="primary" onClick={() => setEditing('new')}>
-            <Plus size={16} /> Plan ekle
+            <Plus size={16} /> {t('planned.add')}
           </Button>
         }
       />
 
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <Card className="p-4">
-          <p className="text-xs text-zinc-500">Planlanan toplam</p>
+          <p className="text-xs text-zinc-500">{t('planned.total')}</p>
           <p className="mt-1.5 text-xl font-semibold tabular-nums text-zinc-50">{money(s.plannedTotal)}</p>
-          <p className="mt-0.5 text-[11px] text-zinc-600">{data.planned.length} plan</p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">{t('planned.count', { count: data.planned.length })}</p>
         </Card>
         <Card className="p-4">
-          <p className="text-xs text-zinc-500">Güncel haftalık hak</p>
+          <p className="text-xs text-zinc-500">{t('planned.currentWeekly')}</p>
           <p className="mt-1.5 text-xl font-semibold tabular-nums text-emerald-300">{s.weeklyAllowance === null ? '—' : money(s.weeklyAllowance)}</p>
-          <p className="mt-0.5 text-[11px] text-zinc-600">Yalnızca gerçek harcamalar</p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">{t('planned.onlyRealExpenses')}</p>
         </Card>
         <Card className="p-4">
-          <p className="text-xs text-zinc-500">Planlananlar dahil tahmini hak</p>
+          <p className="text-xs text-zinc-500">{t('planned.projected')}</p>
           <p className={cx('mt-1.5 text-xl font-semibold tabular-nums', (s.projectedWeeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-zinc-50')}>
             {s.projectedWeeklyAllowance === null ? '—' : money(s.projectedWeeklyAllowance)}
           </p>
-          <p className="mt-0.5 text-[11px] text-zinc-600">{diff !== null && diff !== 0 ? `Haftada ${money(-diff)} daha az` : 'Fark yok'}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">{diff !== null && diff !== 0 ? t('planned.lessPerWeek', { amount: money(-diff) }) : t('planned.noDifference')}</p>
         </Card>
       </div>
 
@@ -56,9 +57,13 @@ export function PlannedPage() {
         {list.length === 0 ? (
           <EmptyState
             icon={<CalendarCheck size={20} />}
-            title="Planlanan harcama yok"
-            description="Tatil, yeni telefon gibi büyük harcamaları ekleyin; haftalık hakkınıza etkisini önceden görün."
-            action={<Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} /> Plan ekle</Button>}
+            title={t('planned.emptyTitle')}
+            description={t('planned.emptyDescription')}
+            action={
+              <Button variant="primary" onClick={() => setEditing('new')}>
+                <Plus size={16} /> {t('planned.add')}
+              </Button>
+            }
           />
         ) : (
           <ul className="divide-y divide-white/[0.05]">
@@ -68,19 +73,19 @@ export function PlannedPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-zinc-100">{p.name}</p>
                   <p className="truncate text-xs text-zinc-500">
-                    {p.targetDate ? formatISODate(p.targetDate) : 'Tarih belirtilmedi'} · {getCategory(p.category).label}
+                    {p.targetDate ? formatISODate(p.targetDate) : t('planned.noDate')} · {t(`categories.${p.category}`)}
                     {p.note && ` · ${p.note}`}
                   </p>
                 </div>
                 <span className="text-sm font-medium tabular-nums text-zinc-100">{formatMoney(p.amount, c, { precision: 'auto' })}</span>
                 <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
                   <Button size="sm" onClick={() => setConverting(p)}>
-                    <CheckCircle2 size={13} /> Gerçekleşti
+                    <CheckCircle2 size={13} /> {t('planned.markDone')}
                   </Button>
-                  <IconButton label="Düzenle" onClick={() => setEditing(p)}>
+                  <IconButton label={t('common.edit')} onClick={() => setEditing(p)}>
                     <Pencil size={14} />
                   </IconButton>
-                  <IconButton label="Sil" onClick={() => setDeleting(p)} className="hover:text-rose-300">
+                  <IconButton label={t('common.delete')} onClick={() => setDeleting(p)} className="hover:text-rose-300">
                     <Trash2 size={14} />
                   </IconButton>
                 </div>
@@ -94,7 +99,7 @@ export function PlannedPage() {
         open={editing !== null}
         onClose={() => setEditing(null)}
         onSubmit={(input) => (editing && editing !== 'new' ? updatePlanned(editing.id, input) : addPlanned(input))}
-        title={editing && editing !== 'new' ? 'Planı düzenle' : 'Planlanan harcama ekle'}
+        title={editing && editing !== 'new' ? t('planned.editTitle') : t('planned.addTitle')}
         initial={editing && editing !== 'new' ? editing : undefined}
         currency={c}
       />
@@ -102,8 +107,8 @@ export function PlannedPage() {
         open={converting !== null}
         onClose={() => setConverting(null)}
         onSubmit={(input) => converting && convertPlanned(converting.id, input)}
-        title="Gerçek harcamaya dönüştür"
-        submitLabel="Harcama olarak kaydet"
+        title={t('planned.convertTitle')}
+        submitLabel={t('planned.convertSubmit')}
         initial={converting ? { name: converting.name, amount: converting.amount, category: converting.category, note: converting.note, date: converting.targetDate && converting.targetDate <= today ? converting.targetDate : today } : undefined}
         currency={c}
         today={today}
@@ -114,9 +119,9 @@ export function PlannedPage() {
       />
       <ConfirmDialog
         open={deleting !== null}
-        title="Planı sil"
-        message={`“${deleting?.name}” planı silinecek.`}
-        confirmLabel="Sil"
+        title={t('planned.deleteTitle')}
+        message={t('planned.deleteMessage', { name: deleting?.name ?? '' })}
+        confirmLabel={t('common.delete')}
         onCancel={() => setDeleting(null)}
         onConfirm={() => {
           if (deleting) deletePlanned(deleting.id);

@@ -18,7 +18,9 @@ import type {
 } from '../types';
 import { CATEGORIES } from '../lib/categories';
 import { formatISODate, isValidISODate } from '../lib/dates';
-import { DEBT_KIND_LABELS, FIXED_KIND_LABELS, FREQUENCY_LABELS } from '../lib/finance-labels';
+import { DEBT_KINDS, FIXED_KINDS, FREQUENCIES, RECURRING_FREQUENCIES } from '../lib/finance-labels';
+import { T, useI18n } from '../i18n/react';
+import type { TFn } from '../i18n/react';
 import { amountToInput, formatMoney, parseAmount, round2 } from '../lib/format';
 import { findPossibleDuplicate } from '../lib/budget';
 import { AmountInput } from './AmountInput';
@@ -49,6 +51,7 @@ interface FormShellProps {
 
 /** Ortak modal form iskeleti: Enter ile gönderir, doğrulama başarılıysa kapanır. */
 function FormShell({ open, title, submitLabel, onClose, onSubmit, children }: FormShellProps) {
+  const { t } = useI18n();
   const formId = useId();
   const handle = (e: FormEvent) => {
     e.preventDefault();
@@ -62,7 +65,7 @@ function FormShell({ open, title, submitLabel, onClose, onSubmit, children }: Fo
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Vazgeç
+            {t('common.cancel')}
           </Button>
           <Button variant="primary" type="submit" form={formId}>
             {submitLabel}
@@ -77,11 +80,11 @@ function FormShell({ open, title, submitLabel, onClose, onSubmit, children }: Fo
   );
 }
 
-const required = (v: string) => (v.trim() ? null : 'Bu alan zorunlu.');
-function amountError(v: string): string | null {
+const required = (t: TFn, v: string) => (v.trim() ? null : t('forms.required'));
+function amountError(t: TFn, v: string): string | null {
   const n = parseAmount(v);
-  if (n === null) return 'Geçerli bir tutar girin (ör. 1.250,50).';
-  if (n <= 0) return 'Tutar sıfırdan büyük olmalı.';
+  if (n === null) return t('forms.invalidAmount');
+  if (n <= 0) return t('forms.amountPositive');
   return null;
 }
 
@@ -111,19 +114,20 @@ export function ExpenseForm(props: ExpenseFormProps) {
   return props.open ? <ExpenseFormInner {...props} /> : null;
 }
 
-function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel = 'Kaydet', initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false }: ExpenseFormProps) {
+function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false }: ExpenseFormProps) {
   const [name, setName] = useState(initial?.name ?? '');
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [date, setDate] = useState(initial?.date ?? (requireChoice ? '' : today));
+  const { t } = useI18n();
   const [category, setCategory] = useState<CategoryId | ''>(initial?.category ?? (requireChoice ? '' : 'daily'));
   const [note, setNote] = useState(initial?.note ?? '');
   const [submitted, setSubmitted] = useState(false);
 
   const errors = {
-    name: required(name),
-    amount: amountError(amount),
-    category: category ? null : 'Bir kategori seçin.',
-    date: !isValidISODate(date) ? 'Geçerli bir tarih seçin.' : maxDate && date > maxDate ? 'Bu adımda yalnızca bugüne kadarki harcamalar girilir.' : null,
+    name: required(t, name),
+    amount: amountError(t, amount),
+    category: category ? null : t('forms.chooseCategory'),
+    date: !isValidISODate(date) ? t('forms.invalidDate') : maxDate && date > maxDate ? t('forms.onlyPastExpenses') : null,
   };
   const outside = isValidISODate(date) && (date < periodStart || date > periodEnd);
   const dup = findPossibleDuplicate(parseAmount(amount) ?? 0, fixed, debts);
@@ -136,44 +140,42 @@ function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel = 'Kayde
   };
 
   return (
-    <FormShell open={open} title={title} submitLabel={submitLabel} onClose={onClose} onSubmit={submit}>
-      <Field label="Harcama adı" htmlFor="e-name" error={submitted ? errors.name : null}>
-        <Input id="e-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="ör. Market alışverişi" maxLength={200} invalid={submitted && !!errors.name} />
+    <FormShell open={open} title={title} submitLabel={submitLabel ?? t('common.save')} onClose={onClose} onSubmit={submit}>
+      <Field label={t('forms.expenseName')} htmlFor="e-name" error={submitted ? errors.name : null}>
+        <Input id="e-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('forms.expenseNamePlaceholder')} maxLength={200} invalid={submitted && !!errors.name} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tutar" htmlFor="e-amount" error={submitted ? errors.amount : null}>
+        <Field label={t('forms.amount')} htmlFor="e-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="e-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} />
         </Field>
-        <Field label="Tarih" htmlFor="e-date" error={submitted ? errors.date : null}>
+        <Field label={t('forms.date')} htmlFor="e-date" error={submitted ? errors.date : null}>
           <Input id="e-date" type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} invalid={submitted && !!errors.date} />
         </Field>
       </div>
-      <Field label="Kategori" htmlFor="e-cat" error={submitted ? errors.category : null}>
+      <Field label={t('forms.category')} htmlFor="e-cat" error={submitted ? errors.category : null}>
         <Select id="e-cat" value={category} onChange={(e) => setCategory(e.target.value as CategoryId)} className={submitted && errors.category ? 'border-rose-500/60' : undefined}>
           {category === '' && (
             <option value="" disabled>
-              Kategori seçin…
+              {t('forms.categoryPlaceholder')}
             </option>
           )}
           {CATEGORIES.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.label}
+              {t(`categories.${c.id}`)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="Not (opsiyonel)" htmlFor="e-note">
+      <Field label={t('forms.noteOptional')} htmlFor="e-note">
         <Textarea id="e-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
       </Field>
       {outside && (
         <Callout>
-          Bu tarih bütçe dönemi ({formatISODate(periodStart)} – {formatISODate(periodEnd)}) dışında. Kayıt tutulur ancak bütçe hesabına <strong>dahil edilmez</strong>.
+          <T k="forms.outsidePeriod" values={{ start: formatISODate(periodStart), end: formatISODate(periodEnd) }} components={{ strong: <strong /> }} />
         </Callout>
       )}
       {dup && (
-        <Callout tone="info">
-          Bu tutar “{dup.name}” {dup.kind === 'fixed' ? 'sabit giderinizle' : 'taksidinizle'} aynı. O ödeme zaten bütçeden düşülüyor; tekrar girerseniz çift sayılır.
-        </Callout>
+        <Callout tone="info">{t(dup.kind === 'fixed' ? 'forms.duplicateFixed' : 'forms.duplicateDebt', { name: dup.name })}</Callout>
       )}
     </FormShell>
   );
@@ -198,10 +200,11 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
   const [name, setName] = useState(initial?.name ?? '');
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [targetDate, setTargetDate] = useState(initial?.targetDate ?? '');
+  const { t } = useI18n();
   const [category, setCategory] = useState<CategoryId>(initial?.category ?? 'other');
   const [note, setNote] = useState(initial?.note ?? '');
   const [submitted, setSubmitted] = useState(false);
-  const errors = { name: required(name), amount: amountError(amount), date: targetDate && !isValidISODate(targetDate) ? 'Geçerli bir tarih seçin.' : null };
+  const errors = { name: required(t, name), amount: amountError(t, amount), date: targetDate && !isValidISODate(targetDate) ? t('forms.invalidDate') : null };
 
   const submit = () => {
     setSubmitted(true);
@@ -211,28 +214,28 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
   };
 
   return (
-    <FormShell open={open} title={title} submitLabel="Kaydet" onClose={onClose} onSubmit={submit}>
-      <Field label="Ne planlıyorsunuz?" htmlFor="p-name" error={submitted ? errors.name : null}>
-        <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="ör. Tatil, yeni telefon" maxLength={200} invalid={submitted && !!errors.name} />
+    <FormShell open={open} title={title} submitLabel={t('common.save')} onClose={onClose} onSubmit={submit}>
+      <Field label={t('forms.plannedName')} htmlFor="p-name" error={submitted ? errors.name : null}>
+        <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('forms.plannedNamePlaceholder')} maxLength={200} invalid={submitted && !!errors.name} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tahmini tutar" htmlFor="p-amount" error={submitted ? errors.amount : null}>
+        <Field label={t('forms.estimatedAmount')} htmlFor="p-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="p-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} />
         </Field>
-        <Field label="Planlanan tarih (opsiyonel)" htmlFor="p-date" error={submitted ? errors.date : null}>
+        <Field label={t('forms.plannedDateOptional')} htmlFor="p-date" error={submitted ? errors.date : null}>
           <Input id="p-date" type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} />
         </Field>
       </div>
-      <Field label="Kategori" htmlFor="p-cat">
+      <Field label={t('forms.category')} htmlFor="p-cat">
         <Select id="p-cat" value={category} onChange={(e) => setCategory(e.target.value as CategoryId)}>
           {CATEGORIES.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.label}
+              {t(`categories.${c.id}`)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="Not (opsiyonel)" htmlFor="p-note">
+      <Field label={t('forms.noteOptional')} htmlFor="p-note">
         <Textarea id="p-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
       </Field>
     </FormShell>
@@ -256,8 +259,10 @@ export function FixedForm(props: FixedFormProps) {
 }
 
 function FixedFormInner({ open, onClose, onSubmit, title, initial, currency, defaultStart }: FixedFormProps) {
+  const { t } = useI18n();
+  const kindLabel = (k: FixedKind) => t(`fixedKind.${k}`);
   const [kind, setKind] = useState<FixedKind>(initial?.kind ?? 'rent');
-  const [name, setName] = useState(initial?.name ?? FIXED_KIND_LABELS[initial?.kind ?? 'rent']);
+  const [name, setName] = useState(initial?.name ?? kindLabel(initial?.kind ?? 'rent'));
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [frequency, setFrequency] = useState<Frequency>(initial?.frequency ?? 'monthly');
   const [startDate, setStartDate] = useState(initial?.startDate ?? defaultStart);
@@ -265,15 +270,15 @@ function FixedFormInner({ open, onClose, onSubmit, title, initial, currency, def
   const [submitted, setSubmitted] = useState(false);
 
   const errors = {
-    name: required(name),
-    amount: amountError(amount),
-    start: isValidISODate(startDate) ? null : 'Geçerli bir tarih seçin.',
-    end: endDate && (!isValidISODate(endDate) || endDate < startDate) ? 'Bitiş, başlangıçtan önce olamaz.' : null,
+    name: required(t, name),
+    amount: amountError(t, amount),
+    start: isValidISODate(startDate) ? null : t('forms.invalidDate'),
+    end: endDate && (!isValidISODate(endDate) || endDate < startDate) ? t('forms.endBeforeStart') : null,
   };
 
   const changeKind = (k: FixedKind) => {
     // Ad, türün varsayılan adıysa türle birlikte güncellenir.
-    if (!name.trim() || name === FIXED_KIND_LABELS[kind]) setName(FIXED_KIND_LABELS[k]);
+    if (!name.trim() || name === kindLabel(kind)) setName(kindLabel(k));
     setKind(k);
   };
 
@@ -288,48 +293,48 @@ function FixedFormInner({ open, onClose, onSubmit, title, initial, currency, def
   const yearly = parsed === null ? null : frequency === 'weekly' ? parsed * 52 : frequency === 'monthly' ? parsed * 12 : parsed;
 
   return (
-    <FormShell open={open} title={title} submitLabel="Kaydet" onClose={onClose} onSubmit={submit}>
+    <FormShell open={open} title={title} submitLabel={t('common.save')} onClose={onClose} onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tür" htmlFor="f-kind">
+        <Field label={t('forms.kind')} htmlFor="f-kind">
           <Select id="f-kind" value={kind} onChange={(e) => changeKind(e.target.value as FixedKind)}>
-            {Object.entries(FIXED_KIND_LABELS).map(([k, l]) => (
+            {FIXED_KINDS.map((k) => (
               <option key={k} value={k}>
-                {l}
+                {kindLabel(k)}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Ad" htmlFor="f-name" error={submitted ? errors.name : null}>
+        <Field label={t('forms.name')} htmlFor="f-name" error={submitted ? errors.name : null}>
           <Input id="f-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} invalid={submitted && !!errors.name} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tutar" htmlFor="f-amount" error={submitted ? errors.amount : null}>
+        <Field label={t('forms.amount')} htmlFor="f-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="f-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} showPreview={false} />
         </Field>
-        <Field label="Sıklık" htmlFor="f-freq">
+        <Field label={t('forms.frequency')} htmlFor="f-freq">
           <Select id="f-freq" value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)}>
-            {Object.entries(FREQUENCY_LABELS).map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
+            {FREQUENCIES.map((f) => (
+              <option key={f} value={f}>
+                {t(`frequency.${f}`)}
               </option>
             ))}
           </Select>
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={frequency === 'once' ? 'Ödeme tarihi' : 'Başlangıç (ilk ödeme)'} htmlFor="f-start" error={submitted ? errors.start : null}>
+        <Field label={frequency === 'once' ? t('forms.paymentDate') : t('forms.startFirstPayment')} htmlFor="f-start" error={submitted ? errors.start : null}>
           <Input id="f-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
         </Field>
         {frequency !== 'once' && (
-          <Field label="Bitiş (opsiyonel)" htmlFor="f-end" error={submitted ? errors.end : null}>
+          <Field label={t('forms.endOptional')} htmlFor="f-end" error={submitted ? errors.end : null}>
             <Input id="f-end" type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
           </Field>
         )}
       </div>
       {yearly !== null && yearly > 0 && frequency !== 'once' && (
         <p className="text-xs text-zinc-500">
-          Yaklaşık yıllık karşılığı: <span className="tabular-nums text-zinc-300">{formatMoney(yearly, currency)}</span>. Kesin tutar, ödeme tarihlerinin bütçe dönemine düşen kısmına göre hesaplanır.
+          <T k="forms.yearlyApprox" values={{ amount: formatMoney(yearly, currency) }} components={{ hl: <span className="tabular-nums text-zinc-300" /> }} />
         </p>
       )}
     </FormShell>
@@ -353,8 +358,10 @@ export function DebtForm(props: DebtFormProps) {
 }
 
 function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defaultDate }: DebtFormProps) {
+  const { t } = useI18n();
+  const kindLabel = (k: DebtKind) => t(`debtKind.${k}`);
   const [kind, setKind] = useState<DebtKind>(initial?.kind ?? 'creditCard');
-  const [name, setName] = useState(initial?.name ?? DEBT_KIND_LABELS[initial?.kind ?? 'creditCard']);
+  const [name, setName] = useState(initial?.name ?? kindLabel(initial?.kind ?? 'creditCard'));
   const [mode, setMode] = useState<'installment' | 'total'>('installment');
   const [amount, setAmount] = useState(initial?.installmentAmount ? amountToInput(initial.installmentAmount) : '');
   const [total, setTotal] = useState(initial?.totalInstallments ? String(initial.totalInstallments) : '');
@@ -370,16 +377,16 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
   const installment = parsedAmount === null ? null : mode === 'installment' ? parsedAmount : totalN > 0 ? round2(parsedAmount / totalN) : null;
 
   const errors = {
-    name: required(name),
-    amount: amountError(amount),
-    total: Number.isInteger(totalN) && totalN >= 1 && totalN <= 1000 ? null : 'Toplam taksit 1–1000 arasında bir tam sayı olmalı.',
-    remaining: Number.isInteger(remainingN) && remainingN >= 0 && remainingN <= totalN ? null : 'Kalan taksit 0 ile toplam taksit arasında olmalı.',
-    date: isValidISODate(nextDate) ? null : 'Geçerli bir tarih seçin.',
-    end: endDate && (!isValidISODate(endDate) || endDate < nextDate) ? 'Bitiş, sıradaki ödemeden önce olamaz.' : null,
+    name: required(t, name),
+    amount: amountError(t, amount),
+    total: Number.isInteger(totalN) && totalN >= 1 && totalN <= 1000 ? null : t('forms.totalInstallmentsRange'),
+    remaining: Number.isInteger(remainingN) && remainingN >= 0 && remainingN <= totalN ? null : t('forms.remainingInstallmentsRange'),
+    date: isValidISODate(nextDate) ? null : t('forms.invalidDate'),
+    end: endDate && (!isValidISODate(endDate) || endDate < nextDate) ? t('forms.endBeforeNextPayment') : null,
   };
 
   const changeKind = (k: DebtKind) => {
-    if (!name.trim() || name === DEBT_KIND_LABELS[kind]) setName(DEBT_KIND_LABELS[k]);
+    if (!name.trim() || name === kindLabel(kind)) setName(kindLabel(k));
     setKind(k);
   };
 
@@ -400,28 +407,28 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
   };
 
   return (
-    <FormShell open={open} title={title} submitLabel="Kaydet" onClose={onClose} onSubmit={submit}>
+    <FormShell open={open} title={title} submitLabel={t('common.save')} onClose={onClose} onSubmit={submit}>
       {kind === 'creditCard' && (
         <Callout tone="info">
-          Kredi kartı borcunu <strong>toplam bakiye olarak değil</strong>, her taksitli alışverişi ayrı bir plan olarak ekleyin. Aynı borcu hem bakiye hem taksit olarak girmek çift sayıma yol açar.
+          <T k="forms.creditCardInfo" components={{ strong: <strong /> }} />
         </Callout>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tür" htmlFor="d-kind">
+        <Field label={t('forms.kind')} htmlFor="d-kind">
           <Select id="d-kind" value={kind} onChange={(e) => changeKind(e.target.value as DebtKind)}>
-            {Object.entries(DEBT_KIND_LABELS).map(([k, l]) => (
+            {DEBT_KINDS.map((k) => (
               <option key={k} value={k}>
-                {l}
+                {kindLabel(k)}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Ad" htmlFor="d-name" error={submitted ? errors.name : null}>
+        <Field label={t('forms.name')} htmlFor="d-name" error={submitted ? errors.name : null}>
           <Input id="d-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} invalid={submitted && !!errors.name} />
         </Field>
       </div>
 
-      <div className="inline-flex rounded-xl border border-white/[0.08] bg-black/30 p-1 text-xs" role="radiogroup" aria-label="Tutar türü">
+      <div className="inline-flex rounded-xl border border-white/[0.08] bg-black/30 p-1 text-xs" role="radiogroup" aria-label={t('forms.amountType')}>
         {(['installment', 'total'] as const).map((m) => (
           <button
             key={m}
@@ -431,16 +438,16 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
             onClick={() => setMode(m)}
             className={`rounded-lg px-3 py-1.5 transition-colors ${mode === m ? 'bg-white/[0.1] text-zinc-50' : 'text-zinc-500 hover:text-zinc-300'}`}
           >
-            {m === 'installment' ? 'Taksit tutarı' : 'Toplam borç'}
+            {m === 'installment' ? t('forms.installmentAmount') : t('forms.totalDebt')}
           </button>
         ))}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label={mode === 'installment' ? 'Taksit tutarı' : 'Toplam tutar'} htmlFor="d-amount" error={submitted ? errors.amount : null}>
+        <Field label={mode === 'installment' ? t('forms.installmentAmount') : t('forms.totalAmount')} htmlFor="d-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="d-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} showPreview={false} />
         </Field>
-        <Field label="Toplam taksit" htmlFor="d-total" error={submitted ? errors.total : null}>
+        <Field label={t('forms.totalInstallments')} htmlFor="d-total" error={submitted ? errors.total : null}>
           <Input
             id="d-total"
             inputMode="numeric"
@@ -452,34 +459,36 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
               setTotal(v);
             }} placeholder="12" invalid={submitted && !!errors.total} />
         </Field>
-        <Field label="Kalan taksit" htmlFor="d-rem" error={submitted ? errors.remaining : null}>
+        <Field label={t('forms.remainingInstallments')} htmlFor="d-rem" error={submitted ? errors.remaining : null}>
           <Input id="d-rem" inputMode="numeric" value={remaining} onChange={(e) => setRemaining(e.target.value.replace(/\D/g, ''))} placeholder={total || '12'} invalid={submitted && !!errors.remaining} />
         </Field>
       </div>
       {mode === 'total' && installment !== null && totalN > 0 && (
         <p className="-mt-2 text-xs text-zinc-500">
-          Taksit başına: <span className="tabular-nums text-zinc-300">{formatMoney(installment, currency, { precision: 'auto' })}</span>
+          <T k="forms.perInstallment" values={{ amount: formatMoney(installment, currency, { precision: 'auto' }) }} components={{ hl: <span className="tabular-nums text-zinc-300" /> }} />
         </p>
       )}
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Sıradaki ödeme" htmlFor="d-next" error={submitted ? errors.date : null}>
+        <Field label={t('forms.nextPayment')} htmlFor="d-next" error={submitted ? errors.date : null}>
           <Input id="d-next" type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
         </Field>
-        <Field label="Ödeme sıklığı" htmlFor="d-freq">
+        <Field label={t('forms.paymentFrequency')} htmlFor="d-freq">
           <Select id="d-freq" value={frequency} onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}>
-            <option value="monthly">Aylık</option>
-            <option value="weekly">Haftalık</option>
-            <option value="yearly">Yıllık</option>
+            {RECURRING_FREQUENCIES.map((f) => (
+              <option key={f} value={f}>
+                {t(`frequency.${f}`)}
+              </option>
+            ))}
           </Select>
         </Field>
-        <Field label="Bitiş (opsiyonel)" htmlFor="d-end" error={submitted ? errors.end : null}>
+        <Field label={t('forms.endOptional')} htmlFor="d-end" error={submitted ? errors.end : null}>
           <Input id="d-end" type="date" value={endDate} min={nextDate} onChange={(e) => setEndDate(e.target.value)} />
         </Field>
       </div>
       {installment !== null && remainingN > 0 && (
         <p className="text-xs text-zinc-500">
-          Kalan toplam borç: <span className="tabular-nums text-zinc-300">{formatMoney(installment * remainingN, currency)}</span>. Bütçeye yalnızca dönem içine düşen taksitler yansır.
+          <T k="forms.remainingDebtTotal" values={{ amount: formatMoney(installment * remainingN, currency) }} components={{ hl: <span className="tabular-nums text-zinc-300" /> }} />
         </p>
       )}
     </FormShell>

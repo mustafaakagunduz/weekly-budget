@@ -14,11 +14,14 @@
  * ÷ Kalan hafta (bu hafta dahil)
  * = Güncel haftalık harcama hakkı
  *
+ * "Artanı sonraki haftaya aktar" (carry) modunda güncel hak, bu haftanın hafta başı hakkıdır:
+ * plandaki hak + geçen haftanın artanı − önceki aşımlardan bu haftaya düşen pay (bkz. getWeeklyBreakdown).
+ *
  * Dönem: başlangıç ve bitiş tarihi arası (ikisi de dahil). Hafta sınırı Pazartesi – Pazar; ilk ve son hafta kısmi
  * olabilir. Kalan hafta = kalan gün / 7, böylece 365 günlük bir yıl 52,14 hafta sayılır ve kısmi haftalar
  * gün sayısı oranında pay alır.
  */
-import type { CategoryId, Debt, Expense, FixedExpense, IncomeSettings, ISODate, PlannedExpense, Settings } from '../types';
+import type { CategoryId, Debt, Expense, FixedExpense, IncomeSettings, ISODate, PlannedExpense, Settings, SurplusMode } from '../types';
 import { mondayOf, parseISODate } from './dates';
 import { round2 } from './format';
 import { occurrencesInWindow } from './recurrence';
@@ -253,13 +256,22 @@ export interface WeekSummary {
   endDay: number;
   /** Haftanın dönem içindeki gün sayısı (1–7). */
   days: number;
+  /** Plandaki hak: değişken bütçe × (haftanın gün sayısı / dönemin gün sayısı). Harcamalardan bağımsızdır. */
+  base: number;
   /**
-   * Hafta başındaki hak = (bütçe − bu haftadan önceki harcamalar) × (haftanın gün sayısı / bu hafta dahil kalan gün).
-   * Tam haftalarda bu, kalan bütçe ÷ kalan hafta'ya eşittir.
+   * Hafta başındaki hak.
+   *  - distribute: (bütçe − bu haftadan önceki harcamalar) × (haftanın gün sayısı / bu hafta dahil kalan gün).
+   *  - carry: plandaki hak + önceki haftadan aktarılan artan − bu haftaya düşen aşım payı.
    */
   allowance: number;
+  /** carry: önceki (biten) haftadan aktarılan artan. distribute'ta her zaman 0. */
+  carriedIn: number;
+  /** carry: önceki haftaların aşımından bu haftaya düşen pay. distribute'ta her zaman 0. */
+  overrunShare: number;
   spent: number;
   remaining: number;
+  /** Dönem başından bu haftanın sonuna kadar plana göre fark: Σ(plandaki hak − harcanan). Pozitif = plandan öndesin. */
+  cumulativeDiff: number;
   expenseCount: number;
   isCurrent: boolean;
   isPast: boolean;
@@ -267,8 +279,15 @@ export interface WeekSummary {
 }
 
 /**
- * Hiçbir haftanın hakkı sabitlenmez: her hafta, o haftanın başındaki kalan bütçenin kalan haftalara
- * bölünmesiyle bulunur. Kullanılmayan tutar sonraki haftalara aktarılır; aşım kalan haftaları azaltır.
+ * Hiçbir haftanın hakkı sabitlenmez; iki dağıtım biçimi vardır:
+ *
+ *  - 'distribute' (varsayılan): her hafta, o haftanın başındaki kalan bütçenin kalan günlere oranlanmasıyla
+ *    bulunur. Artan da aşım da kalan tüm haftalara yayılır.
+ *  - 'carry' (karma): biten bir haftanın artanı TAMAMEN bir sonraki haftaya aktarılır; aşım ise sonraki
+ *    haftalara gün oranında yayılır, böylece tek bir hafta sıfıra düşmez. Henüz bitmemiş (bu hafta ve
+ *    gelecek) haftaların artanı kesinleşmediğinden aktarılmaz; aşımları ise hemen yayılır.
+ *
+ * Her iki biçimde de hakların toplamı + dönem sonunda kalan = değişken bütçedir.
  * Dönem dışındaki harcamalar hesaba katılmaz.
  */
 export function getWeeklyBreakdown(
@@ -276,6 +295,7 @@ export function getWeeklyBreakdown(
   expenses: readonly Pick<Expense, 'amount' | 'date'>[],
   period: TrackingPeriod,
   todayDay: number,
+  mode: SurplusMode = 'distribute',
 ): WeekSummary[] {
   const n = period.totalWeeks;
   const buckets = new Array<number>(n).fill(0);
@@ -291,32 +311,120 @@ export function getWeeklyBreakdown(
   const todayIdx = todayDay < period.startDay ? -1 : todayDay > period.endDay ? n : getWeekIndex(todayDay, period);
   const weeks: WeekSummary[] = [];
   let spentBefore = 0;
+  let cumulativeDiff = 0;
+  // carry: bir sonraki haftaya aktarılacak artan ve henüz dağıtılmamış aşım.
+  let carry = 0;
+  let overrun = 0;
   for (let i = 0; i < n; i++) {
     const { start, end, days } = getWeekBounds(i, period);
     const daysLeft = period.endDay - start + 1;
-    const allowance = ((variableBudget - spentBefore) * days) / daysLeft;
+    const base = (variableBudget * days) / period.totalDays;
     const spent = round2(buckets[i] ?? 0);
-    const remaining = allowance - spent;
     const isCurrent = i === todayIdx;
     const isPast = i < todayIdx;
-    const over = remaining < -EPSILON;
+
+    let allowance: number;
+    let carriedIn = 0;
+    let overrunShare = 0;
+    if (mode === 'carry') {
+      carriedIn = carry;
+      overrunShare = (overrun * days) / daysLeft;
+      overrun -= overrunShare;
+      allowance = base + carriedIn - overrunShare;
+    } else {
+      allowance = ((variableBudget - spentBefore) * days) / daysLeft;
+    }
+
+    const remaining = allowance - spent;
+    if (mode === 'carry') {
+      if (remaining < 0) {
+        overrun += -remaining;
+        carry = 0;
+      } else {
+        carry = isPast ? remaining : 0;
+      }
+    }
+    cumulativeDiff += base - spent;
+
     weeks.push({
       index: i,
       number: i + 1,
       startDay: start,
       endDay: end,
       days,
+      base,
       allowance,
+      carriedIn,
+      overrunShare,
       spent,
       remaining,
+      cumulativeDiff,
       expenseCount: counts[i] ?? 0,
       isCurrent,
       isPast,
-      status: over ? 'over' : isPast || isCurrent ? 'within' : 'upcoming',
+      status: remaining < -EPSILON ? 'over' : isPast || isCurrent ? 'within' : 'upcoming',
     });
     spentBefore += spent;
   }
   return weeks;
+}
+
+export interface PlanDiff {
+  /** Biten haftalar sonunda plana göre fark (pozitif = plandan öndesin). */
+  completed: number;
+  completedWeeks: number;
+}
+
+/**
+ * Plana göre birikmiş fark: Σ(plandaki hak − harcanan), yalnızca biten haftalar.
+ * Süren hafta sayılmaz; hafta ortasında harcanmamış günler "artı" gibi görünürdü.
+ */
+export function getPlanDiff(weeks: readonly WeekSummary[]): PlanDiff {
+  let completed = 0;
+  let completedWeeks = 0;
+  for (const w of weeks) {
+    if (!w.isPast) break;
+    completed = w.cumulativeDiff;
+    completedWeeks++;
+  }
+  return { completed, completedWeeks };
+}
+
+export interface WeeklyTargetPlan {
+  /** Bu haftadan sonra kalan gün sayısı. */
+  daysAfter: number;
+  /** Hedefi tutturmak için bu haftadan sonrasına ayrılması gereken tutar. */
+  neededAfter: number;
+  /** Bu hafta (bugüne kadarki harcamalardan sonra) en fazla ne kadar daha harcanabilir. Negatifse hedef tutmaz. */
+  canSpendThisWeek: number;
+  feasible: boolean;
+  /** Bu hafta hiç harcamazsan kalan haftalarda ulaşılabilecek en yüksek ortalama haftalık hak. */
+  maxWeeklyTarget: number;
+}
+
+/**
+ * "Bu haftadan sonra her hafta ortalama `target` harcamak istiyorum" hedefi için bu haftanın sınırı.
+ *   gereken     = hedef × (bu haftadan sonraki gün / 7)
+ *   bu hafta    = kalan bütçe − gereken   (kalan bütçe, bu haftanın harcamalarını zaten içerir)
+ * Aktif hafta yoksa ya da bu son haftaysa null.
+ */
+export function planForWeeklyTarget(
+  params: { remainingBudget: number; remainingDays: number; currentWeek: Pick<WeekSummary, 'days'> | null },
+  target: number,
+): WeeklyTargetPlan | null {
+  const { remainingBudget, remainingDays, currentWeek } = params;
+  if (!currentWeek || !(target >= 0)) return null;
+  const daysAfter = remainingDays - currentWeek.days;
+  if (daysAfter <= 0) return null;
+  const neededAfter = round2((target * daysAfter) / 7);
+  const canSpendThisWeek = round2(remainingBudget - neededAfter);
+  return {
+    daysAfter,
+    neededAfter,
+    canSpendThisWeek,
+    feasible: canSpendThisWeek >= -EPSILON,
+    maxWeeklyTarget: round2((Math.max(0, remainingBudget) * 7) / daysAfter),
+  };
 }
 
 export function getCategoryTotals(expenses: readonly Pick<Expense, 'amount' | 'category'>[]): Map<CategoryId, number> {
@@ -400,6 +508,9 @@ export interface BudgetSummary {
   budgetUsagePercent: number;
   timeElapsedPercent: number;
   savings: SavingsProgress;
+  surplusMode: SurplusMode;
+  /** Plana göre birikmiş fark. */
+  planDiff: PlanDiff;
   weeks: WeekSummary[];
   currentWeek: WeekSummary | null;
   isOverBudget: boolean;
@@ -441,8 +552,19 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
   const phase: PeriodPhase = todayDay < period.startDay ? 'not-started' : todayDay > period.endDay ? 'ended' : 'active';
   const creditCards = data.debts.map((d, i) => ({ d, t: debtItems[i] })).filter((x) => x.d.kind === 'creditCard');
 
-  const weeks = getWeeklyBreakdown(variableBudget, data.expenses, period, todayDay);
+  const surplusMode = settings.surplusMode ?? 'distribute';
+  const weeks = getWeeklyBreakdown(variableBudget, data.expenses, period, todayDay, surplusMode);
   const currentIdx = getCurrentWeekIndex(period, todayDay);
+  const currentWeek = currentIdx === null ? null : (weeks[currentIdx] ?? null);
+
+  // distribute: kalan bütçe ÷ kalan hafta (bu haftanın harcamaları dahil, anlık değişir).
+  // carry: bu haftanın hafta başı hakkı (plandaki hak + aktarılan − aşım payı). Aktif hafta yoksa distribute gibi.
+  let weeklyAllowance = getWeeklyAllowance(remainingBudget, remainingWeeks);
+  let projectedWeeklyAllowance = getWeeklyAllowance(round2(remainingBudget - plannedTotal), remainingWeeks);
+  if (surplusMode === 'carry' && currentWeek && remainingDays > 0) {
+    weeklyAllowance = currentWeek.allowance;
+    projectedWeeklyAllowance = currentWeek.allowance - (plannedTotal * currentWeek.days) / remainingDays;
+  }
 
   return {
     period,
@@ -466,14 +588,16 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
     remainingWeeks,
     elapsedWeeks,
     totalWeeksExact,
-    weeklyAllowance: getWeeklyAllowance(remainingBudget, remainingWeeks),
-    projectedWeeklyAllowance: getWeeklyAllowance(round2(remainingBudget - plannedTotal), remainingWeeks),
+    weeklyAllowance,
+    projectedWeeklyAllowance,
     plannedTotal,
     budgetUsagePercent: getBudgetUsagePercent(variableBudget, totalSpent),
     timeElapsedPercent: ((period.totalDays - remainingDays) / period.totalDays) * 100,
     savings: getSavingsProgress({ savingsTarget: settings.savingsTarget, elapsedWeeks, totalWeeks: totalWeeksExact, remainingBudget }),
+    surplusMode,
+    planDiff: getPlanDiff(weeks),
     weeks,
-    currentWeek: currentIdx === null ? null : (weeks[currentIdx] ?? null),
+    currentWeek,
     isOverBudget: remainingBudget < -EPSILON,
     isPlanUnderfunded: variableBudget < -EPSILON,
   };

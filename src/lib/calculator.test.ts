@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FALLBACK_LANGUAGE, setActiveLanguage } from './locale';
 import type { CalcKey } from './calculator';
 import { appendKey, backspace, evaluate, formatExpression, resultToExpression } from './calculator';
 
@@ -64,9 +65,17 @@ describe('hesap makinesi: tuş girişi', () => {
 });
 
 describe('hesap makinesi: gösterim', () => {
+  afterEach(() => setActiveLanguage(FALLBACK_LANGUAGE));
   it('Türkçe biçim', () => {
+    setActiveLanguage('tr');
     expect(formatExpression('1250.5+10%')).toBe('1.250,5 + %10');
     expect(formatExpression('5−3')).toBe('5 − 3');
+    expect(formatExpression('−5×2')).toBe('−5 × 2');
+  });
+  it('İngilizce biçim', () => {
+    setActiveLanguage('en');
+    expect(formatExpression('1250.5+10%')).toBe('1,250.5 + 10%');
+    expect(formatExpression('10%−5')).toBe('10% − 5');
     expect(formatExpression('−5×2')).toBe('−5 × 2');
   });
 });

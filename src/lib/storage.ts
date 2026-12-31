@@ -26,7 +26,9 @@ import type {
 import { isCategoryId } from './categories';
 import { isValidISODate, mondayOf, parseISODate, toISODate } from './dates';
 import { createInitialData, createInitialSettings } from './defaults';
-import { DEBT_KIND_LABELS, FIXED_KIND_LABELS, FREQUENCY_LABELS, PAY_FREQUENCY_LABELS, isOneOf } from './finance-labels';
+import { DEBT_KINDS, FIXED_KINDS, FREQUENCIES, PAY_FREQUENCIES, SURPLUS_MODES, isOneOf } from './finance-labels';
+import type { Message } from './messages';
+import { msg } from './messages';
 import { CURRENCIES, round2 } from './format';
 
 export const STORAGE_KEY = 'kisisel-butce:data';
@@ -49,7 +51,8 @@ export type LoadStatus = 'fresh' | 'loaded' | 'repaired' | 'corrupted';
 export interface LoadResult {
   data: AppData;
   status: LoadStatus;
-  message?: string;
+  /** Kullanıcıya gösterilecek açıklama (çeviri anahtarları; sırayla birleştirilir). */
+  messages?: Message[];
 }
 
 // ---------------------------------------------------------------- Varsayılanlar
@@ -111,7 +114,7 @@ function sanitizeIncome(raw: unknown, r: Repairer): IncomeSettings {
   return {
     monthlySalary: r.pick(isNonNeg(raw.monthlySalary), raw.monthlySalary, d.monthlySalary),
     salaryMonths: r.pick(isIntInRange(raw.salaryMonths, 0, 60), raw.salaryMonths, d.salaryMonths),
-    payFrequency: r.pick(isOneOf(PAY_FREQUENCY_LABELS, raw.payFrequency), raw.payFrequency, d.payFrequency),
+    payFrequency: r.pick(isOneOf(PAY_FREQUENCIES, raw.payFrequency), raw.payFrequency, d.payFrequency),
     extraMonthlyIncome: r.pick(isNonNeg(raw.extraMonthlyIncome), raw.extraMonthlyIncome, d.extraMonthlyIncome),
     extraIncomeMonths: r.pick(isIntInRange(raw.extraIncomeMonths, 0, 60), raw.extraIncomeMonths, d.extraIncomeMonths),
   };
@@ -132,6 +135,8 @@ export function sanitizeSettings(raw: unknown): { value: Settings; repaired: boo
     income: sanitizeIncome(raw.income, r),
     savingsTarget: r.pick(isNonNeg(raw.savingsTarget), raw.savingsTarget, d.savingsTarget),
     startingBalance: r.pick(isNonNeg(raw.startingBalance), raw.startingBalance, d.startingBalance),
+    // Bu alan sonradan eklendi: hiç yoksa varsayılan kullanılır, kayıt "onarılmış" sayılmaz.
+    surplusMode: raw.surplusMode === undefined ? d.surplusMode : r.pick(isOneOf(SURPLUS_MODES, raw.surplusMode), raw.surplusMode, d.surplusMode),
   };
   return { value, repaired: r.repaired };
 }
@@ -172,9 +177,9 @@ export function sanitizeFixed(raw: unknown): FixedExpense | null {
   const endOk = isValidISODate(raw.endDate) && raw.endDate >= raw.startDate;
   return {
     ...meta,
-    kind: isOneOf(FIXED_KIND_LABELS, raw.kind) ? raw.kind : 'other',
+    kind: isOneOf(FIXED_KINDS, raw.kind) ? raw.kind : 'other',
     amount: round2(raw.amount),
-    frequency: isOneOf(FREQUENCY_LABELS, raw.frequency) ? raw.frequency : 'monthly',
+    frequency: isOneOf(FREQUENCIES, raw.frequency) ? raw.frequency : 'monthly',
     startDate: raw.startDate,
     ...(endOk ? { endDate: raw.endDate as ISODate } : {}),
   };
@@ -189,7 +194,7 @@ export function sanitizeDebt(raw: unknown): Debt | null {
   const freq = raw.frequency === 'weekly' || raw.frequency === 'monthly' || raw.frequency === 'yearly' ? raw.frequency : 'monthly';
   return {
     ...meta,
-    kind: isOneOf(DEBT_KIND_LABELS, raw.kind) ? raw.kind : 'other',
+    kind: isOneOf(DEBT_KINDS, raw.kind) ? raw.kind : 'other',
     installmentAmount: round2(raw.installmentAmount),
     totalInstallments: total,
     remainingInstallments: raw.remainingInstallments,
@@ -286,7 +291,7 @@ export function loadData(storage: StorageLike): LoadResult {
   try {
     raw = storage.getItem(STORAGE_KEY);
   } catch {
-    return { data: createInitialData(), status: 'corrupted', message: 'Tarayıcı depolamasına erişilemedi.' };
+    return { data: createInitialData(), status: 'corrupted', messages: [msg('storage.accessFailed')] };
   }
   if (raw === null) return { data: createInitialData(), status: 'fresh' };
 
@@ -302,9 +307,7 @@ export function loadData(storage: StorageLike): LoadResult {
     return {
       data: createInitialData(),
       status: 'corrupted',
-      message: backupKey
-        ? `Kayıtlı veri okunamadı. Ham veri "${backupKey}" anahtarına yedeklendi; başlangıç yapılandırması yüklendi.`
-        : 'Kayıtlı veri okunamadı; başlangıç yapılandırması yüklendi.',
+      messages: [backupKey ? msg('storage.unreadableBackedUp', { key: backupKey }) : msg('storage.unreadable')],
     };
   }
 
@@ -317,14 +320,14 @@ export function loadData(storage: StorageLike): LoadResult {
 
   if (result.repaired || futureVersion || migratedOld) {
     const backupKey = backupRaw(storage, raw);
-    const parts: string[] = [];
-    if (fromVersion < 2) parts.push('Veriler yeni gelir öncelikli modele taşındı; Bütçe Planı’ndan gelir ve giderlerinizi girin.');
-    else if (migratedOld) parts.push('Bütçe dönemi başlangıç–bitiş tarihi biçimine taşındı; dönem aynen korundu.');
-    if (futureVersion) parts.push('Veri daha yeni bir uygulama sürümüyle kaydedilmiş.');
-    if (result.droppedItems > 0) parts.push(`${result.droppedItems} bozuk kayıt atlandı.`);
-    else if (result.repaired && !migratedOld) parts.push('Bazı ayarlar geçersizdi ve varsayılana döndürüldü.');
-    if (backupKey) parts.push(`Orijinal veri "${backupKey}" anahtarına yedeklendi.`);
-    return { data: result.data, status: 'repaired', message: parts.join(' ') };
+    const messages: Message[] = [];
+    if (fromVersion < 2) messages.push(msg('storage.migratedIncomeModel'));
+    else if (migratedOld) messages.push(msg('storage.migratedPeriod'));
+    if (futureVersion) messages.push(msg('storage.futureVersion'));
+    if (result.droppedItems > 0) messages.push(msg('storage.droppedItems', { count: result.droppedItems }));
+    else if (result.repaired && !migratedOld) messages.push(msg('storage.settingsRepaired'));
+    if (backupKey) messages.push(msg('storage.backedUp', { key: backupKey }));
+    return { data: result.data, status: 'repaired', messages };
   }
   return { data: result.data, status: 'loaded' };
 }
@@ -343,13 +346,13 @@ export function serializeData(data: AppData): string {
   return JSON.stringify({ version: SCHEMA_VERSION, data });
 }
 
-export function saveData(storage: StorageLike, data: AppData): { ok: true } | { ok: false; error: string } {
+export function saveData(storage: StorageLike, data: AppData): { ok: true } | { ok: false; error: Message } {
   try {
     storage.setItem(STORAGE_KEY, serializeData(data));
     return { ok: true };
   } catch (err) {
     const quota = err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
-    return { ok: false, error: quota ? 'Depolama alanı dolu; son değişiklik kaydedilemedi.' : 'Veriler kaydedilemedi.' };
+    return { ok: false, error: msg(quota ? 'storage.quotaExceeded' : 'storage.saveFailed') };
   }
 }
 

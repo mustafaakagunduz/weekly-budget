@@ -1,4 +1,5 @@
 import type { ISODate } from '../types';
+import { getIntlLocale } from './locale';
 
 /**
  * Tüm tarih hesapları "gün numarası" (1970-01-01'den bu yana geçen gün, UTC) üzerinden yapılır.
@@ -55,21 +56,39 @@ function dayToDate(day: number): Date {
   return new Date(day * MS_PER_DAY);
 }
 
-const longFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-const shortFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const shortYearFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const weekdayFmt = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', timeZone: 'UTC' });
+type DateStyle = 'long' | 'short' | 'shortYear' | 'weekday' | 'month';
+
+const DATE_OPTIONS: Record<DateStyle, Intl.DateTimeFormatOptions> = {
+  long: { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' },
+  short: { day: 'numeric', month: 'short', timeZone: 'UTC' },
+  shortYear: { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' },
+  weekday: { weekday: 'long', timeZone: 'UTC' },
+  month: { month: 'long', year: 'numeric', timeZone: 'UTC' },
+};
+
+/** Biçimlendiriciler etkin dile göre önbelleğe alınır (bkz. locale.ts). */
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+function fmt(style: DateStyle): Intl.DateTimeFormat {
+  const locale = getIntlLocale();
+  const key = `${locale}|${style}`;
+  let f = dateFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, DATE_OPTIONS[style]);
+    dateFormatters.set(key, f);
+  }
+  return f;
+}
 
 export function formatDayLong(day: number): string {
-  return longFmt.format(dayToDate(day));
+  return fmt('long').format(dayToDate(day));
 }
 
 export function formatDayShort(day: number, withYear = false): string {
-  return (withYear ? shortYearFmt : shortFmt).format(dayToDate(day));
+  return fmt(withYear ? 'shortYear' : 'short').format(dayToDate(day));
 }
 
 export function formatWeekday(day: number): string {
-  return weekdayFmt.format(dayToDate(day));
+  return fmt('weekday').format(dayToDate(day));
 }
 
 export function formatISODate(iso: ISODate, withYear = true): string {
@@ -78,11 +97,14 @@ export function formatISODate(iso: ISODate, withYear = true): string {
   return formatDayShort(d, withYear);
 }
 
-const monthFmt = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-/** "Ocak 2027" */
+/** "Ocak 2027" / "January 2027" */
 export function formatMonth(day: number): string {
-  return monthFmt.format(dayToDate(day));
+  return fmt('month').format(dayToDate(day));
+}
+
+/** Tarih + saat (ör. son sıfırlama zamanı). */
+export function formatDateTime(value: string | number | Date): string {
+  return new Date(value).toLocaleString(getIntlLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 /** Ay anahtarı: "2027-01" (gruplama için). */

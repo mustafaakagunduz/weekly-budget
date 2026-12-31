@@ -20,6 +20,13 @@ export type RecurringFrequency = Exclude<Frequency, 'once'>;
 
 export type PayFrequency = 'monthly' | 'biweekly' | 'weekly';
 
+/**
+ * Haftalık artan/aşım nasıl dağıtılır?
+ *  - 'distribute': artan da aşım da kalan tüm haftalara gün oranında yayılır.
+ *  - 'carry': biten haftanın artanı tamamen bir sonraki haftaya aktarılır; aşım ise kalan haftalara yayılır.
+ */
+export type SurplusMode = 'distribute' | 'carry';
+
 export interface IncomeSettings {
   /** Net (ele geçen) aylık maaş. */
   monthlySalary: number;
@@ -42,6 +49,8 @@ export interface Settings {
   savingsTarget: number;
   /** Dönem başında gelir dışında elde bulunan para (ör. önceki harcamaların yapıldığı bakiye). */
   startingBalance: number;
+  /** Haftalık artan/aşımın dağıtım biçimi. */
+  surplusMode: SurplusMode;
 }
 
 export type FixedKind = 'rent' | 'phone' | 'internet' | 'subscription' | 'utilities' | 'other';

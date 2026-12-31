@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppData, Debt, Expense, FixedExpense } from '../types';
 import {
   findDuplicateDebts,
@@ -10,11 +10,13 @@ import {
   getTrackingPeriod,
   getWeeklyAllowance,
   getWeeklyBreakdown,
+  planForWeeklyTarget,
   summarizeBudget,
 } from './budget';
 import { dayOfWeek, parseISODate, toISODate } from './dates';
 import { createExampleData } from './demo';
-import { formatMoney, parseAmount } from './format';
+import { formatMoney, formatPercent, parseAmount } from './format';
+import { FALLBACK_LANGUAGE, setActiveLanguage } from './locale';
 import { occurrencesInWindow } from './recurrence';
 import { createInitialData } from './defaults';
 
@@ -61,6 +63,7 @@ function plan(overrides: Partial<AppData> = {}, settings: Partial<AppData['setti
       income: { monthlySalary: 50_000, salaryMonths: 12, payFrequency: 'monthly', extraMonthlyIncome: 0, extraIncomeMonths: 12 },
       savingsTarget: 100_000,
       startingBalance: 0,
+      surplusMode: 'distribute',
       ...settings,
     },
   };
@@ -78,7 +81,9 @@ describe('tarihler', () => {
   });
 });
 
-describe('biçimlendirme', () => {
+describe('biçimlendirme (tr)', () => {
+  beforeEach(() => setActiveLanguage('tr'));
+  afterEach(() => setActiveLanguage(FALLBACK_LANGUAGE));
   it('tr-TR para biçimi', () => {
     expect(formatMoney(5791.15)).toBe('5.791 ₺');
     expect(formatMoney(5791.5, 'TRY', { precision: 'auto' })).toBe('5.791,50 ₺');
@@ -91,6 +96,35 @@ describe('biçimlendirme', () => {
     expect(parseAmount('12.5')).toBe(12.5);
     expect(parseAmount('1,2,3')).toBeNull();
     expect(parseAmount('abc')).toBeNull();
+  });
+  it('yüzde', () => {
+    expect(formatPercent(12.5, 1)).toBe('%12,5');
+  });
+});
+
+describe('biçimlendirme (en)', () => {
+  beforeEach(() => setActiveLanguage('en'));
+  afterEach(() => setActiveLanguage(FALLBACK_LANGUAGE));
+  it('en-US para biçimi', () => {
+    expect(formatMoney(5791.15)).toBe('₺5,791');
+    expect(formatMoney(5791.5, 'TRY', { precision: 'auto' })).toBe('₺5,791.50');
+    expect(formatMoney(-1250, 'USD')).toBe('-$1,250');
+    expect(formatMoney(300, 'EUR', { signed: true })).toBe('+€300');
+    expect(formatMoney(-0.2)).toBe('₺0');
+  });
+  it('İngilizce tutar girişi', () => {
+    expect(parseAmount('5,791')).toBe(5791);
+    expect(parseAmount('5,791.50')).toBe(5791.5);
+    expect(parseAmount('1,250,000')).toBe(1_250_000);
+    expect(parseAmount('25 000 $')).toBe(25000);
+    expect(parseAmount('12.5')).toBe(12.5);
+    expect(parseAmount('12,5')).toBe(12.5);
+    expect(parseAmount('5.791')).toBe(5.79);
+    expect(parseAmount('1.2.3')).toBeNull();
+    expect(parseAmount('abc')).toBeNull();
+  });
+  it('yüzde', () => {
+    expect(formatPercent(12.5, 1)).toBe('12.5%');
   });
 });
 
@@ -244,6 +278,90 @@ describe('haftalık analiz ve devretme', () => {
     const weeks = getWeeklyBreakdown(4000, [exp(300, '2027-01-20')], p, day('2026-12-30'));
     expect(weeks[3]?.spent).toBe(300);
     expect(weeks[0]?.spent).toBe(0);
+  });
+});
+
+describe('karma mod: artan sonraki haftaya, aşım kalan haftalara', () => {
+  const p = getTrackingPeriod({ startDate: '2026-12-28', endDate: '2027-01-24' }); // 4 tam hafta, plan 1.000/hafta
+
+  it('artan tamamen sonraki haftaya geçer, aşım kalan haftalara yayılır', () => {
+    const weeks = getWeeklyBreakdown(4000, [exp(500, '2026-12-29'), exp(2000, '2027-01-05')], p, day('2027-01-12'), 'carry');
+    expect(weeks.map((w) => w.base)).toEqual([1000, 1000, 1000, 1000]);
+    expect(weeks[0]?.allowance).toBe(1000);
+    expect(weeks[1]?.carriedIn).toBe(500);
+    expect(weeks[1]?.allowance).toBe(1500);
+    expect(weeks[1]?.status).toBe('over'); // 2.000 harcandı → 500 aşım
+    expect(weeks[2]?.overrunShare).toBe(250);
+    expect(weeks[2]?.allowance).toBe(750);
+    expect(weeks[3]?.allowance).toBe(750);
+    // Haklar toplamı bütçeye eşittir
+    expect(weeks.reduce((a, w) => a + w.allowance, 0)).toBeCloseTo(4000, 6);
+  });
+
+  it('bitmemiş haftanın artanı aktarılmaz', () => {
+    const weeks = getWeeklyBreakdown(4000, [exp(200, '2026-12-29')], p, day('2026-12-30'), 'carry');
+    expect(weeks[0]?.isCurrent).toBe(true);
+    expect(weeks[1]?.carriedIn).toBe(0);
+    expect(weeks[1]?.allowance).toBe(1000);
+  });
+
+  it('kullanıcı örneği: 6.000 hak, 3.000 harcanınca sonraki hafta 9.000; 12.000 harcanınca aşım 50 haftaya yayılır', () => {
+    const year = getTrackingPeriod({ startDate: '2026-12-28', endDate: '2027-12-26' }); // 52 hafta
+    const budget = 6000 * 52;
+    const weekOne = [exp(3000, '2026-12-30')];
+    const dist = getWeeklyBreakdown(budget, weekOne, year, day('2027-01-05'), 'distribute');
+    expect(dist[1]?.allowance).toBeCloseTo((budget - 3000) / 51, 6); // ≈ 6.058,82
+    const carry = getWeeklyBreakdown(budget, weekOne, year, day('2027-01-05'), 'carry');
+    expect(carry[1]?.allowance).toBeCloseTo(9000, 6);
+    const over = getWeeklyBreakdown(budget, [...weekOne, exp(12_000, '2027-01-06')], year, day('2027-01-12'), 'carry');
+    expect(over[1]?.status).toBe('over');
+    expect(over[2]?.allowance).toBeCloseTo(6000 - 3000 / 50, 6); // 5.940 — sıfıra düşmez
+    expect(over[51]?.allowance).toBeCloseTo(5940, 6);
+  });
+
+  it('özet: güncel hak bu haftanın hafta başı hakkıdır', () => {
+    const data = plan({ expenses: [exp(1000, '2026-12-29')] }, { savingsTarget: 600_000 - 6000 * 52, surplusMode: 'carry' });
+    const s = summarizeBudget(data, '2027-01-05');
+    expect(s.surplusMode).toBe('carry');
+    expect(s.currentWeek?.carriedIn).toBeCloseTo(5000, 6);
+    expect(s.weeklyAllowance).toBeCloseTo(11_000, 6);
+  });
+});
+
+describe('plana göre fark', () => {
+  const p = getTrackingPeriod({ startDate: '2026-12-28', endDate: '2027-01-24' });
+  it('biten haftalarda plandaki hak − harcanan birikir; mod fark etmez', () => {
+    for (const mode of ['distribute', 'carry'] as const) {
+      const weeks = getWeeklyBreakdown(4000, [exp(500, '2026-12-29'), exp(2000, '2027-01-05')], p, day('2027-01-12'), mode);
+      expect(weeks[0]?.cumulativeDiff).toBe(500);
+      expect(weeks[1]?.cumulativeDiff).toBe(-500);
+    }
+  });
+  it('özet yalnızca biten haftaları sayar', () => {
+    const data = plan({ expenses: [exp(3000, '2026-12-30'), exp(500, '2027-01-05')] }, { savingsTarget: 600_000 - 6000 * 52 });
+    const s = summarizeBudget(data, '2027-01-06');
+    expect(s.planDiff.completedWeeks).toBe(1);
+    expect(s.planDiff.completed).toBeCloseTo(3000, 6);
+  });
+});
+
+describe('hedef haftalık hak hesabı', () => {
+  const current = { days: 7 };
+  it('bu hafta ne kadar harcanabileceğini bulur', () => {
+    const r = planForWeeklyTarget({ remainingBudget: 1500, remainingDays: 14, currentWeek: current }, 700);
+    expect(r?.neededAfter).toBe(700);
+    expect(r?.canSpendThisWeek).toBe(800);
+    expect(r?.feasible).toBe(true);
+    expect(r?.maxWeeklyTarget).toBe(1500);
+  });
+  it('tutmayan hedefi işaretler', () => {
+    const r = planForWeeklyTarget({ remainingBudget: 1500, remainingDays: 14, currentWeek: current }, 2000);
+    expect(r?.feasible).toBe(false);
+    expect(r?.canSpendThisWeek).toBe(-500);
+  });
+  it('son hafta ya da aktif hafta yoksa hesap yok', () => {
+    expect(planForWeeklyTarget({ remainingBudget: 1500, remainingDays: 7, currentWeek: current }, 700)).toBeNull();
+    expect(planForWeeklyTarget({ remainingBudget: 1500, remainingDays: 14, currentWeek: null }, 700)).toBeNull();
   });
 });
 

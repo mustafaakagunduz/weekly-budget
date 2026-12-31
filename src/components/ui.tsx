@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useI18n } from '../i18n/react';
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
@@ -126,13 +127,14 @@ export function ProgressBar({
   marker?: number;
   label: string;
 }) {
+  const { t } = useI18n();
   const pct = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
   const colors = { emerald: 'bg-emerald-400', amber: 'bg-amber-400', rose: 'bg-rose-400', sky: 'bg-sky-400' };
   return (
     <div className="relative h-2 w-full rounded-full bg-white/[0.06]" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
       <div className={cx('h-full rounded-full transition-[width] duration-300', colors[tone])} style={{ width: `${pct}%` }} />
       {marker !== undefined && (
-        <div className="absolute -top-1 h-4 w-0.5 rounded-full bg-zinc-300/70" style={{ left: `calc(${Math.max(0, Math.min(100, marker))}% - 1px)` }} title="Geçen süre" />
+        <div className="absolute -top-1 h-4 w-0.5 rounded-full bg-zinc-300/70" style={{ left: `calc(${Math.max(0, Math.min(100, marker))}% - 1px)` }} title={t('common.elapsedTime')} />
       )}
     </div>
   );
@@ -166,6 +168,7 @@ export function PageHeader({ title, description, action }: { title: string; desc
 }
 
 export function Modal({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -202,7 +205,7 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
           <h2 id={titleId} className="text-base font-semibold text-zinc-50">
             {title}
           </h2>
-          <IconButton label="Kapat" onClick={onClose} data-close>
+          <IconButton label={t('common.close')} onClick={onClose} data-close>
             <X size={18} />
           </IconButton>
         </div>
@@ -218,7 +221,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = 'Onayla',
+  confirmLabel,
   tone = 'danger',
   onConfirm,
   onCancel,
@@ -231,6 +234,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
@@ -239,10 +243,10 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
-            Vazgeç
+            {t('common.cancel')}
           </Button>
           <Button variant={tone} onClick={onConfirm}>
-            {confirmLabel}
+            {confirmLabel ?? t('common.confirm')}
           </Button>
         </>
       }
