@@ -1,0 +1,219 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { AppData, DebtInput, ExpenseInput, FixedInput, ISODate, PlannedInput, Settings } from '../types';
+import { summarizeBudget } from '../lib/budget';
+import type { BudgetSummary } from '../lib/budget';
+import { localTodayISO } from '../lib/dates';
+import { round2 } from '../lib/format';
+import { createId } from '../lib/id';
+import type { ResetScope, ResetSnapshot } from '../lib/reset';
+import { RESET_SCOPES, applyReset, clearResetSnapshot, loadResetSnapshot, saveResetSnapshot } from '../lib/reset';
+import { STORAGE_KEY, getBrowserStorage, loadData, migrate, sanitizeData, saveData } from '../lib/storage';
+
+export interface Notice {
+  tone: 'info' | 'warning' | 'error';
+  text: string;
+}
+
+type ListKey = 'expenses' | 'planned' | 'fixed' | 'debts';
+
+interface BudgetStore {
+  data: AppData;
+  summary: BudgetSummary;
+  today: ISODate;
+  persistent: boolean;
+  notice: Notice | null;
+  setNotice(n: Notice | null): void;
+
+  addExpense(input: ExpenseInput): void;
+  updateExpense(id: string, input: ExpenseInput): void;
+  deleteExpense(id: string): void;
+
+  addPlanned(input: PlannedInput): void;
+  updatePlanned(id: string, input: PlannedInput): void;
+  deletePlanned(id: string): void;
+  /** Planlanan harcamayı gerçek harcamaya dönüştürür (planlanan listeden kaldırılır). */
+  convertPlanned(plannedId: string, input: ExpenseInput): void;
+
+  addFixed(input: FixedInput): void;
+  updateFixed(id: string, input: FixedInput): void;
+  deleteFixed(id: string): void;
+
+  addDebt(input: DebtInput): void;
+  updateDebt(id: string, input: DebtInput): void;
+  deleteDebt(id: string): void;
+
+  updateSettings(patch: Partial<Settings>): void;
+  /** Sihirbazdan gelen taslağı tek seferde kaydeder. */
+  completeSetup(draft: AppData): void;
+  /** Seçilen kapsamı sıfırlar; öncesinde geri alınabilir bir anlık görüntü saklanır. */
+  reset(scope: ResetScope): void;
+  /** Son sıfırlamayı geri alır (anlık görüntü varsa). */
+  undoReset(): void;
+  /** Geri alınabilir son sıfırlama; yoksa null. */
+  lastReset: ResetSnapshot | null;
+  importData(raw: unknown): string;
+}
+
+const BudgetContext = createContext<BudgetStore | null>(null);
+
+/** Metinleri kırpar, tutarları kuruşa yuvarlar, boş opsiyonel alanları siler. */
+function clean<T extends object>(input: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if (t === '' && (k === 'note' || k === 'endDate' || k === 'targetDate')) continue;
+      out[k] = t;
+    } else if (typeof v === 'number' && (k === 'amount' || k === 'installmentAmount')) out[k] = round2(v);
+    else out[k] = v;
+  }
+  return out as T;
+}
+
+/** Gün değiştiğinde (gece yarısı, sekmeye dönüldüğünde) "bugün"ü günceller. */
+function useToday(): ISODate {
+  const [today, setToday] = useState(localTodayISO);
+  useEffect(() => {
+    const tick = () => setToday((prev) => (localTodayISO() === prev ? prev : localTodayISO()));
+    const id = window.setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+    };
+  }, []);
+  return today;
+}
+
+export function BudgetProvider({ children }: { children: ReactNode }) {
+  const today = useToday();
+  const [{ storage, persistent }] = useState(getBrowserStorage);
+  const [initial] = useState(() => loadData(storage));
+  const [data, setData] = useState<AppData>(initial.data);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const [lastReset, setLastReset] = useState<ResetSnapshot | null>(() => loadResetSnapshot(storage));
+  const lastResetRef = useRef(lastReset);
+  lastResetRef.current = lastReset;
+  const [notice, setNotice] = useState<Notice | null>(() => {
+    if (!persistent) return { tone: 'warning', text: 'Tarayıcı depolaması kullanılamıyor (gizli mod olabilir). Veriler sayfa kapanınca kaybolur.' };
+    if (initial.message) return { tone: initial.status === 'corrupted' ? 'error' : 'warning', text: initial.message };
+    return null;
+  });
+
+  // Her değişiklik kaydedilir. İlk açılışta başlangıç yapılandırması da hemen yazılır; böylece bir daha
+  // "ilk açılış" sayılmaz ve varsayılanlar mevcut verinin üzerine asla tekrar uygulanmaz.
+  const skipNextSave = useRef(false);
+  useEffect(() => {
+    if (skipNextSave.current) {
+      skipNextSave.current = false;
+      return;
+    }
+    const res = saveData(storage, data);
+    if (!res.ok) setNotice({ tone: 'error', text: res.error });
+  }, [data, storage]);
+
+  // Başka sekmede yapılan değişiklikleri yansıt.
+  useEffect(() => {
+    if (!persistent) return;
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== STORAGE_KEY || ev.newValue === null) return;
+      skipNextSave.current = true;
+      setData(loadData(storage).data);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [persistent, storage]);
+
+  const actions = useMemo(() => {
+    const stamp = () => new Date().toISOString();
+
+    function add<K extends ListKey>(key: K, input: object) {
+      const now = stamp();
+      const item = { ...clean(input), id: createId(), createdAt: now, updatedAt: now };
+      setData((d) => ({ ...d, [key]: [...d[key], item] }));
+    }
+
+    function update<K extends ListKey>(key: K, id: string, input: object) {
+      setData((d) => ({
+        ...d,
+        [key]: (d[key] as Array<{ id: string; createdAt: string }>).map((x) =>
+          // Opsiyonel alanlar (not, bitiş tarihi) temizlenebilsin diye eski kayıt üzerine yayılmaz.
+          x.id === id ? { ...clean(input), id: x.id, createdAt: x.createdAt, updatedAt: stamp() } : x,
+        ),
+      }));
+    }
+
+    function remove<K extends ListKey>(key: K, id: string) {
+      setData((d) => ({ ...d, [key]: (d[key] as Array<{ id: string }>).filter((x) => x.id !== id) }));
+    }
+
+    return {
+      addExpense: (i: ExpenseInput) => add('expenses', i),
+      updateExpense: (id: string, i: ExpenseInput) => update('expenses', id, i),
+      deleteExpense: (id: string) => remove('expenses', id),
+      addPlanned: (i: PlannedInput) => add('planned', i),
+      updatePlanned: (id: string, i: PlannedInput) => update('planned', id, i),
+      deletePlanned: (id: string) => remove('planned', id),
+      addFixed: (i: FixedInput) => add('fixed', i),
+      updateFixed: (id: string, i: FixedInput) => update('fixed', id, i),
+      deleteFixed: (id: string) => remove('fixed', id),
+      addDebt: (i: DebtInput) => add('debts', i),
+      updateDebt: (id: string, i: DebtInput) => update('debts', id, i),
+      deleteDebt: (id: string) => remove('debts', id),
+      convertPlanned: (plannedId: string, input: ExpenseInput) => {
+        const now = stamp();
+        const expense = { ...clean(input), id: createId(), createdAt: now, updatedAt: now };
+        setData((d) => ({ ...d, planned: d.planned.filter((p) => p.id !== plannedId), expenses: [...d.expenses, expense] }));
+      },
+      updateSettings: (patch: Partial<Settings>) => setData((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
+      completeSetup: (draft: AppData) => {
+        setData({ ...draft, setupCompleted: true });
+        setNotice({ tone: 'info', text: 'Bütçe planınız hazır. Tüm değerleri “Bütçe Planı” sayfasından istediğiniz zaman düzenleyebilirsiniz.' });
+      },
+      reset: (scope: ResetScope) => {
+        const current = dataRef.current;
+        const snapshot = saveResetSnapshot(storage, current, scope) ?? { scope, savedAt: new Date().toISOString(), data: current };
+        setLastReset(snapshot);
+        setData(applyReset(current, scope));
+        setNotice({ tone: 'info', text: `“${RESET_SCOPES[scope].label}” uygulandı. Ayarlar’dan geri alabilirsiniz.` });
+      },
+      undoReset: () => {
+        const snapshot = lastResetRef.current;
+        if (!snapshot) return;
+        setData(snapshot.data);
+        clearResetSnapshot(storage);
+        setLastReset(null);
+        setNotice({ tone: 'info', text: 'Son sıfırlama geri alındı; veriler önceki hâline döndü.' });
+      },
+      importData: (raw: unknown) => {
+        const envelope = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const res = sanitizeData(migrate(envelope).data);
+        setData({ ...res.data, setupCompleted: true });
+        return (
+          `${res.data.expenses.length} harcama, ${res.data.fixed.length} sabit gider, ${res.data.debts.length} borç ve ${res.data.planned.length} planlanan harcama içe aktarıldı.` +
+          (res.droppedItems ? ` ${res.droppedItems} geçersiz kayıt atlandı.` : '')
+        );
+      },
+    };
+  }, [storage]);
+
+  const summary = useMemo(() => summarizeBudget(data, today), [data, today]);
+
+  const value = useMemo<BudgetStore>(
+    () => ({ data, summary, today, persistent, notice, setNotice, lastReset, ...actions }),
+    [data, summary, today, persistent, notice, lastReset, actions],
+  );
+
+  return <BudgetContext.Provider value={value}>{children}</BudgetContext.Provider>;
+}
+
+export function useBudget(): BudgetStore {
+  const ctx = useContext(BudgetContext);
+  if (!ctx) throw new Error('useBudget, BudgetProvider içinde kullanılmalıdır.');
+  return ctx;
+}

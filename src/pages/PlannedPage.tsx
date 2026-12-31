@@ -1,0 +1,128 @@
+import { useState } from 'react';
+import { CalendarCheck, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
+import type { PlannedExpense } from '../types';
+import { useBudget } from '../state/BudgetContext';
+import { getCategory } from '../lib/categories';
+import { formatISODate, toISODate } from '../lib/dates';
+import { formatMoney } from '../lib/format';
+import { CategoryIcon } from '../components/CategoryIcon';
+import { ExpenseForm, PlannedForm } from '../components/forms';
+import { Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, cx } from '../components/ui';
+
+export function PlannedPage() {
+  const { data, summary: s, today, addPlanned, updatePlanned, deletePlanned, convertPlanned } = useBudget();
+  const c = data.settings.currency;
+  const money = (v: number) => formatMoney(v, c);
+  const [editing, setEditing] = useState<PlannedExpense | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<PlannedExpense | null>(null);
+  const [converting, setConverting] = useState<PlannedExpense | null>(null);
+
+  const list = [...data.planned].sort((a, b) => (a.targetDate ?? '9999').localeCompare(b.targetDate ?? '9999') || b.amount - a.amount);
+  const diff = s.weeklyAllowance !== null && s.projectedWeeklyAllowance !== null ? s.projectedWeeklyAllowance - s.weeklyAllowance : null;
+
+  return (
+    <div>
+      <PageHeader
+        title="Planlanan harcamalar"
+        description="Gelecekteki büyük harcamalar. Gerçekleşene kadar bütçeden düşülmez."
+        action={
+          <Button variant="primary" onClick={() => setEditing('new')}>
+            <Plus size={16} /> Plan ekle
+          </Button>
+        }
+      />
+
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <Card className="p-4">
+          <p className="text-xs text-zinc-500">Planlanan toplam</p>
+          <p className="mt-1.5 text-xl font-semibold tabular-nums text-zinc-50">{money(s.plannedTotal)}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">{data.planned.length} plan</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-zinc-500">Güncel haftalık hak</p>
+          <p className="mt-1.5 text-xl font-semibold tabular-nums text-emerald-300">{s.weeklyAllowance === null ? '—' : money(s.weeklyAllowance)}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">Yalnızca gerçek harcamalar</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-zinc-500">Planlananlar dahil tahmini hak</p>
+          <p className={cx('mt-1.5 text-xl font-semibold tabular-nums', (s.projectedWeeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-zinc-50')}>
+            {s.projectedWeeklyAllowance === null ? '—' : money(s.projectedWeeklyAllowance)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-zinc-600">{diff !== null && diff !== 0 ? `Haftada ${money(-diff)} daha az` : 'Fark yok'}</p>
+        </Card>
+      </div>
+
+      <Card>
+        {list.length === 0 ? (
+          <EmptyState
+            icon={<CalendarCheck size={20} />}
+            title="Planlanan harcama yok"
+            description="Tatil, yeni telefon gibi büyük harcamaları ekleyin; haftalık hakkınıza etkisini önceden görün."
+            action={<Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} /> Plan ekle</Button>}
+          />
+        ) : (
+          <ul className="divide-y divide-white/[0.05]">
+            {list.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap">
+                <CategoryIcon category={p.category} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-zinc-100">{p.name}</p>
+                  <p className="truncate text-xs text-zinc-500">
+                    {p.targetDate ? formatISODate(p.targetDate) : 'Tarih belirtilmedi'} · {getCategory(p.category).label}
+                    {p.note && ` · ${p.note}`}
+                  </p>
+                </div>
+                <span className="text-sm font-medium tabular-nums text-zinc-100">{formatMoney(p.amount, c, { precision: 'auto' })}</span>
+                <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
+                  <Button size="sm" onClick={() => setConverting(p)}>
+                    <CheckCircle2 size={13} /> Gerçekleşti
+                  </Button>
+                  <IconButton label="Düzenle" onClick={() => setEditing(p)}>
+                    <Pencil size={14} />
+                  </IconButton>
+                  <IconButton label="Sil" onClick={() => setDeleting(p)} className="hover:text-rose-300">
+                    <Trash2 size={14} />
+                  </IconButton>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <PlannedForm
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        onSubmit={(input) => (editing && editing !== 'new' ? updatePlanned(editing.id, input) : addPlanned(input))}
+        title={editing && editing !== 'new' ? 'Planı düzenle' : 'Planlanan harcama ekle'}
+        initial={editing && editing !== 'new' ? editing : undefined}
+        currency={c}
+      />
+      <ExpenseForm
+        open={converting !== null}
+        onClose={() => setConverting(null)}
+        onSubmit={(input) => converting && convertPlanned(converting.id, input)}
+        title="Gerçek harcamaya dönüştür"
+        submitLabel="Harcama olarak kaydet"
+        initial={converting ? { name: converting.name, amount: converting.amount, category: converting.category, note: converting.note, date: converting.targetDate && converting.targetDate <= today ? converting.targetDate : today } : undefined}
+        currency={c}
+        today={today}
+        periodStart={toISODate(s.period.startDay)}
+        periodEnd={toISODate(s.period.endDay)}
+        fixed={data.fixed}
+        debts={data.debts}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Planı sil"
+        message={`“${deleting?.name}” planı silinecek.`}
+        confirmLabel="Sil"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) deletePlanned(deleting.id);
+          setDeleting(null);
+        }}
+      />
+    </div>
+  );
+}
