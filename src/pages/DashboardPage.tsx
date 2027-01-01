@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, CalendarRange, Plus, Receipt } from 'lucide-react';
 import { useBudget } from '../state/BudgetContext';
 import { getCategoryTotals, isDateInPeriod } from '../lib/budget';
@@ -8,7 +9,7 @@ import { formatMoney, formatPercent, formatWeeks, weeksCount } from '../lib/form
 import { T, useI18n } from '../i18n/react';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { ExpenseForm } from '../components/forms';
-import { BudgetFlow, IncomeDistributionBar } from '../components/plan-sections';
+import { IncomeDistributionDonut } from '../components/plan-sections';
 import { Button, Card, CardHeader, EmptyState, ProgressBar, cx } from '../components/ui';
 import type { Route } from '../App';
 
@@ -65,7 +66,7 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
                   </span>
                 </p>
                 <p className="mt-3 text-sm text-zinc-400 tabular-nums">
-                  {t('dashboard.weekStartSpent', { allowance: money(s.currentWeek.allowance), spent: money(s.currentWeek.spent) })}
+                  {t('dashboard.weekSpent', { spent: money(s.currentWeek.spent) })}
                 </p>
                 {s.surplusMode === 'carry' ? (
                   <p className="mt-1 text-xs text-zinc-500 tabular-nums">
@@ -179,7 +180,16 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
           tone="muted"
         />
         <Stat label={t('dashboard.stats.afterObligations')} value={money(s.discretionaryTotal)} hint={t('dashboard.stats.afterObligationsHint')} />
-        <Stat label={t('dashboard.stats.savingsTarget')} value={money(s.savingsTarget)} hint={t('dashboard.stats.savingsHint', { amount: money(s.savings.achieved) })} />
+        <Stat
+          label={t('dashboard.stats.savingsTarget')}
+          value={
+            <>
+              {money(s.savings.achieved)}
+              <span className="text-sm font-normal text-zinc-500 sm:text-base"> / {money(s.savingsTarget)}</span>
+            </>
+          }
+          title={`${money(s.savings.achieved)} / ${money(s.savingsTarget)}`}
+        />
         <Stat
           label={t('dashboard.stats.variableBudget')}
           value={money(s.variableBudget)}
@@ -196,8 +206,8 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
-        <Card>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card className="flex flex-col">
           <CardHeader
             title={t('dashboard.whereMoney')}
             subtitle={t('dashboard.whereMoneySubtitle')}
@@ -207,93 +217,90 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
               </Button>
             }
           />
-          <div className="space-y-5 p-5">
-            <IncomeDistributionBar summary={s} currency={c} />
-            <BudgetFlow summary={s} currency={c} />
+          <div className="flex flex-1 flex-col justify-center p-5">
+            <IncomeDistributionDonut summary={s} currency={c} />
           </div>
         </Card>
-
-        <div className="space-y-5">
-          <Card>
-            <CardHeader
+        <Card>
+          <CardHeader
             title={t('dashboard.progress')}
             subtitle={t('dashboard.progressSubtitle', { elapsed: formatWeeks(s.elapsedWeeks), total: formatWeeks(s.totalWeeksExact), remaining: formatWeeks(s.remainingWeeks) })}
           />
-            <div className="space-y-5 p-5">
-              <div>
-                <div className="mb-2 flex items-baseline justify-between text-sm">
-                  <span className="text-zinc-300">{t('dashboard.budgetUsage')}</span>
-                  <span className="tabular-nums text-zinc-400">{formatPercent(s.budgetUsagePercent, 1)}</span>
-                </div>
-                <ProgressBar value={s.budgetUsagePercent} tone={spendTone} marker={s.timeElapsedPercent} label={t('dashboard.budgetUsage')} />
-                <p className="mt-2 text-xs text-zinc-500">
-                  {t('dashboard.budgetUsageDetail', { spent: money(s.totalSpent), budget: money(s.variableBudget), percent: formatPercent(s.timeElapsedPercent) })}
-                </p>
+          <div className="space-y-5 p-5">
+            <div>
+              <div className="mb-2 flex items-baseline justify-between text-sm">
+                <span className="text-zinc-300">{t('dashboard.budgetUsage')}</span>
+                <span className="tabular-nums text-zinc-400">{formatPercent(s.budgetUsagePercent, 1)}</span>
               </div>
-              <div>
-                <div className="mb-2 flex items-baseline justify-between text-sm">
-                  <span className="text-zinc-300">{t('dashboard.savingsProgress')}</span>
-                  <span className="tabular-nums text-zinc-400">{formatPercent(s.savings.percent, 1)}</span>
-                </div>
-                <ProgressBar value={s.savings.percent} tone="sky" label={t('dashboard.savingsProgress')} />
-                <p className="mt-2 text-xs text-zinc-500">
-                  {t('dashboard.savingsProgressDetail', { achieved: money(s.savings.achieved), projected: money(s.savings.projected) })}
-                </p>
+              <ProgressBar value={s.budgetUsagePercent} tone={spendTone} marker={s.timeElapsedPercent} label={t('dashboard.budgetUsage')} />
+              <p className="mt-2 text-xs text-zinc-500">
+                {t('dashboard.budgetUsageDetail', { percent: formatPercent(s.timeElapsedPercent) })}
+              </p>
+            </div>
+            <div>
+              <div className="mb-2 flex items-baseline justify-between text-sm">
+                <span className="text-zinc-300">{t('dashboard.savingsProgress')}</span>
+                <span className="tabular-nums text-zinc-400">{formatPercent(s.savings.percent, 1)}</span>
               </div>
+              <ProgressBar value={s.savings.percent} tone="sky" label={t('dashboard.savingsProgress')} />
+              <p className="mt-2 text-xs text-zinc-500">
+                {t('dashboard.savingsProgressDetail', { projected: money(s.savings.projected) })}
+              </p>
             </div>
-          </Card>
-
-          <Card>
-            <CardHeader title={t('dashboard.categories')} subtitle={t('dashboard.categoriesSubtitle')} />
-            <div className="space-y-3 p-5">
-              {categoryRows.length === 0 ? (
-                <p className="text-sm text-zinc-500">{t('dashboard.noExpensesShort')}</p>
-              ) : (
-                categoryRows.map(({ cat, total }) => (
-                  <div key={cat.id}>
-                    <div className="mb-1 flex justify-between text-xs">
-                      <span className="text-zinc-400">{t(`categories.${cat.id}`)}</span>
-                      <span className="tabular-nums text-zinc-300">{money(total)}</span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/[0.05]">
-                      <div className={cx('h-full rounded-full', cat.bar)} style={{ width: `${maxCat ? (total / maxCat) * 100 : 0}%` }} />
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       </div>
 
-      <Card>
-        <CardHeader
-          title={t('dashboard.recent')}
-          action={
-            <Button size="sm" variant="ghost" onClick={() => navigate('expenses')}>
-              {t('dashboard.seeAll')} <ArrowRight size={13} />
-            </Button>
-          }
-        />
-        {recent.length === 0 ? (
-          <EmptyState icon={<Receipt size={20} />} title={t('dashboard.emptyTitle')} description={t('dashboard.emptyDescription')} />
-        ) : (
-          <ul className="divide-y divide-white/[0.05] px-2 pb-2 pt-3">
-            {recent.map((e) => (
-              <li key={e.id} className="flex items-center gap-3 px-3 py-2.5">
-                <CategoryIcon category={e.category} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-zinc-100">{e.name}</p>
-                  <p className="text-xs text-zinc-500">
-                    {formatISODate(e.date)} · {t(`categories.${e.category}`)}
-                  </p>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader title={t('dashboard.categories')} subtitle={t('dashboard.categoriesSubtitle')} />
+          <div className="space-y-3 p-5">
+            {categoryRows.length === 0 ? (
+              <p className="text-sm text-zinc-500">{t('dashboard.noExpensesShort')}</p>
+            ) : (
+              categoryRows.map(({ cat, total }) => (
+                <div key={cat.id}>
+                  <div className="mb-1 flex justify-between text-xs">
+                    <span className="text-zinc-400">{t(`categories.${cat.id}`)}</span>
+                    <span className="tabular-nums text-zinc-300">{money(total)}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/[0.05]">
+                    <div className={cx('h-full rounded-full', cat.bar)} style={{ width: `${maxCat ? (total / maxCat) * 100 : 0}%` }} />
+                  </div>
                 </div>
-                <span className="text-sm tabular-nums text-zinc-100">{formatMoney(e.amount, c, { precision: 'auto' })}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+              ))
+            )}
+          </div>
+        </Card>
+        <Card>
+          <CardHeader
+            title={t('dashboard.recent')}
+            action={
+              <Button size="sm" variant="ghost" onClick={() => navigate('expenses')}>
+                {t('dashboard.seeAll')} <ArrowRight size={13} />
+              </Button>
+            }
+          />
+          {recent.length === 0 ? (
+            <EmptyState icon={<Receipt size={20} />} title={t('dashboard.emptyTitle')} description={t('dashboard.emptyDescription')} />
+          ) : (
+            <ul className="divide-y divide-white/[0.05] px-2 pb-2 pt-3">
+              {recent.map((e) => (
+                <li key={e.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <CategoryIcon category={e.category} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-zinc-100">{e.name}</p>
+                    <p className="text-xs text-zinc-500">
+                      {formatISODate(e.date)} · {t(`categories.${e.category}`)}
+                    </p>
+                  </div>
+                  <span className="text-sm tabular-nums text-zinc-100">{formatMoney(e.amount, c, { precision: 'auto' })}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
 
       <ExpenseForm
         open={adding}
@@ -311,11 +318,11 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
   );
 }
 
-function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'rose' | 'emerald' | 'muted' }) {
+function Stat({ label, value, hint, tone, title }: { label: string; value: ReactNode; hint?: string; tone?: 'rose' | 'emerald' | 'muted'; title?: string }) {
   return (
     <Card className="p-4">
       <p className="text-xs text-zinc-500">{label}</p>
-      <p className={cx('mt-1.5 truncate text-lg font-semibold tabular-nums sm:text-xl', tone === 'rose' ? 'text-rose-300' : tone === 'emerald' ? 'text-emerald-300' : tone === 'muted' ? 'text-zinc-300' : 'text-zinc-50')}>{value}</p>
+      <p title={title} className={cx('mt-1.5 truncate text-lg font-semibold tabular-nums sm:text-xl', tone === 'rose' ? 'text-rose-300' : tone === 'emerald' ? 'text-emerald-300' : tone === 'muted' ? 'text-zinc-300' : 'text-zinc-50')}>{value}</p>
       {hint && <p className="mt-0.5 truncate text-[11px] text-zinc-600">{hint}</p>}
     </Card>
   );

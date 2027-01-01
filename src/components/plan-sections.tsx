@@ -456,34 +456,130 @@ export function BudgetFlow({ summary, currency, compact = false }: { summary: Bu
   );
 }
 
+type DistributionId = 'fixed' | 'debts' | 'savings' | 'spent' | 'remaining';
+
+/** Kalem → renk. Sıra sabittir; bir kalem sıfırlanıp düşünce diğerlerinin rengi kaymaz. */
+const DISTRIBUTION_COLORS: Record<DistributionId, { fill: string; stroke: string }> = {
+  fixed: { fill: 'bg-sky-400', stroke: 'stroke-sky-400' },
+  debts: { fill: 'bg-amber-400', stroke: 'stroke-amber-400' },
+  savings: { fill: 'bg-emerald-400', stroke: 'stroke-emerald-400' },
+  spent: { fill: 'bg-rose-400', stroke: 'stroke-rose-400' },
+  remaining: { fill: 'bg-zinc-500', stroke: 'stroke-zinc-500' },
+};
+
+/** Gelirin (+ başlangıç bakiyesinin) kalemlere dağılımı; sıfır olan kalemler atlanır. */
+function useIncomeDistribution(summary: BudgetSummary) {
+  const { t } = useI18n();
+  const base = summary.income.total + summary.startingBalance;
+  const values: Array<[DistributionId, number]> = [
+    ['fixed', summary.fixedTotal],
+    ['debts', summary.debtTotal],
+    ['savings', summary.savingsTarget],
+    ['spent', summary.totalSpent],
+    ['remaining', Math.max(0, summary.remainingBudget)],
+  ];
+  const segments = values
+    .filter(([, value]) => value > 0)
+    .map(([id, value]) => ({ id, value, label: t(`planSections.distribution.${id}`), ...DISTRIBUTION_COLORS[id] }));
+  const sum = segments.reduce((s, x) => s + x.value, 0);
+  // Giderler geliri aşarsa dilimler toplam üzerinden ölçeklenir; yüzdeler yine gelire göredir.
+  return { base, segments, scale: Math.max(base, sum) };
+}
+
+const DONUT_R = 40;
+const DONUT_C = 2 * Math.PI * DONUT_R;
+/** Dilimler arası boşluk (çevre birimi). */
+const DONUT_GAP = 1.2;
+
+/**
+ * Gelirin dağılımı: halka grafik + yanında lejant. Ortada üzerine gelinen (varsayılan: harcanabilir
+ * kalan, yoksa en büyük) dilimin adı ve payı, üzerine gelindiğinde tutarı da yazar; lejant satırının
+ * üzerine gelmek de dilimi seçer.
+ */
+export function IncomeDistributionDonut({ summary, currency }: { summary: BudgetSummary; currency: CurrencyCode }) {
+  const { t } = useI18n();
+  const { base, segments, scale } = useIncomeDistribution(summary);
+  const [hovered, setHovered] = useState<DistributionId | null>(null);
+  if (base <= 0 || segments.length === 0) return null;
+
+  const share = (v: number) => formatPercent(Math.round((v / base) * 100));
+  const fallback = segments.find((s) => s.id === 'remaining') ?? segments.reduce((a, b) => (b.value > a.value ? b : a));
+  const active = segments.find((s) => s.id === hovered) ?? fallback;
+
+  let offset = 0;
+  const arcs = segments.map((s) => {
+    const len = (s.value / scale) * DONUT_C;
+    const arc = { ...s, dash: Math.max(0, len - (segments.length > 1 ? DONUT_GAP : 0)), offset };
+    offset += len;
+    return arc;
+  });
+
+  return (
+    <div className="flex flex-col items-center gap-6 sm:flex-row sm:gap-8">
+      <div className="relative h-44 w-44 shrink-0">
+        <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" role="img" aria-label={t('planSections.distribution.label')}>
+          <circle cx="50" cy="50" r={DONUT_R} fill="none" strokeWidth="11" className="stroke-white/[0.05]" />
+          {arcs.map((a) => (
+            <circle
+              key={a.id}
+              cx="50"
+              cy="50"
+              r={DONUT_R}
+              fill="none"
+              strokeWidth={hovered === a.id ? 13 : 11}
+              strokeDasharray={`${a.dash} ${DONUT_C - a.dash}`}
+              strokeDashoffset={-a.offset}
+              className={cx(a.stroke, 'cursor-pointer transition-[opacity,stroke-width] duration-150', hovered && hovered !== a.id && 'opacity-35')}
+              onMouseEnter={() => setHovered(a.id)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => setHovered((h) => (h === a.id ? null : a.id))}
+            />
+          ))}
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center" aria-live="polite">
+          <span className="text-2xl font-semibold text-zinc-50">{share(active.value)}</span>
+          <span className="mt-0.5 max-w-[7.5rem] text-[11px] leading-tight text-zinc-400">{active.label}</span>
+          {hovered && <span className="mt-1 text-xs font-medium tabular-nums text-zinc-200">{formatMoney(active.value, currency)}</span>}
+        </div>
+      </div>
+
+      <ul className="w-full min-w-0 flex-1 space-y-1">
+        {segments.map((s) => (
+          <li
+            key={s.id}
+            onMouseEnter={() => setHovered(s.id)}
+            onMouseLeave={() => setHovered(null)}
+            onClick={() => setHovered((h) => (h === s.id ? null : s.id))}
+            className={cx('flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors', hovered === s.id ? 'bg-white/[0.05]' : '')}
+          >
+            <span className={cx('h-2.5 w-2.5 shrink-0 rounded-full', s.fill)} />
+            <span className="min-w-0 flex-1 text-zinc-300">{s.label}</span>
+            <span className="tabular-nums text-zinc-400">{share(s.value)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Gelirin dağılımını tek yatay çubukta gösterir. */
 export function IncomeDistributionBar({ summary, currency }: { summary: BudgetSummary; currency: CurrencyCode }) {
   const { t } = useI18n();
-  const base = summary.income.total + summary.startingBalance;
+  const { base, segments, scale } = useIncomeDistribution(summary);
   if (base <= 0) return null;
-  const remaining = Math.max(0, summary.remainingBudget);
-  const segments = [
-    { id: 'fixed', label: t('planSections.distribution.fixed'), value: summary.fixedTotal, color: 'bg-sky-400' },
-    { id: 'debts', label: t('planSections.distribution.debts'), value: summary.debtTotal, color: 'bg-amber-400' },
-    { id: 'savings', label: t('planSections.distribution.savings'), value: summary.savingsTarget, color: 'bg-emerald-400' },
-    { id: 'spent', label: t('planSections.distribution.spent'), value: summary.totalSpent, color: 'bg-rose-400' },
-    { id: 'remaining', label: t('planSections.distribution.remaining'), value: remaining, color: 'bg-zinc-500' },
-  ].filter((s) => s.value > 0);
-  const sum = segments.reduce((s, x) => s + x.value, 0);
-  const scale = Math.max(base, sum);
   return (
     <div>
       <div className="flex h-3 w-full overflow-hidden rounded-full bg-white/[0.05]" role="img" aria-label={t('planSections.distribution.label')}>
         {segments.map((s) => (
-          <div key={s.id} className={cx('h-full first:rounded-l-full last:rounded-r-full', s.color)} style={{ width: `${(s.value / scale) * 100}%` }} title={`${s.label}: ${formatMoney(s.value, currency)}`} />
+          <div key={s.id} className={cx('h-full first:rounded-l-full last:rounded-r-full', s.fill)} style={{ width: `${(s.value / scale) * 100}%` }} title={`${s.label}: ${formatMoney(s.value, currency)}`} />
         ))}
       </div>
-      <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3 lg:grid-cols-5">
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
         {segments.map((s) => (
-          <li key={s.id} className="flex items-center gap-2 text-zinc-400">
-            <span className={cx('h-2 w-2 shrink-0 rounded-full', s.color)} />
-            <span className="truncate">{s.label}</span>
-            <span className="ml-auto tabular-nums text-zinc-500">{formatPercent(Math.round((s.value / base) * 100))}</span>
+          <li key={s.id} className="flex items-center gap-1.5 whitespace-nowrap text-zinc-400">
+            <span className={cx('h-2 w-2 shrink-0 rounded-full', s.fill)} />
+            <span>{s.label}</span>
+            <span className="tabular-nums text-zinc-500">{formatPercent(Math.round((s.value / base) * 100))}</span>
           </li>
         ))}
       </ul>
