@@ -37,7 +37,7 @@ export async function loadBudget(userId: string): Promise<AppData> {
       sql.query(
         `select id, name, kind, installment_amount::float8 as "installmentAmount", total_installments as "totalInstallments",
                 remaining_installments as "remainingInstallments", next_payment_date::text as "nextPaymentDate", frequency,
-                end_date::text as "endDate", ${ts('created_at')} as "createdAt", ${ts('updated_at')} as "updatedAt"
+                end_date::text as "endDate", category, purchased_on::text as "purchaseDate", ${ts('created_at')} as "createdAt", ${ts('updated_at')} as "updatedAt"
            from debts where user_id = $1 order by created_at, id`,
         [userId],
       ),
@@ -132,12 +132,12 @@ export async function saveBudget(userId: string, raw: unknown): Promise<{ droppe
     sql.query('delete from debts where user_id = $1', [userId]),
     sql.query(
       `insert into debts (user_id, id, name, kind, installment_amount, total_installments, remaining_installments,
-                          next_payment_date, frequency, end_date, created_at, updated_at)
+                          next_payment_date, frequency, end_date, category, purchased_on, created_at, updated_at)
        select $1, x.id, x.name, x.kind, x."installmentAmount", x."totalInstallments", x."remainingInstallments",
-              x."nextPaymentDate", x.frequency, x."endDate", x."createdAt", x."updatedAt"
+              x."nextPaymentDate", x.frequency, x."endDate", x.category, x."purchaseDate", x."createdAt", x."updatedAt"
          from jsonb_to_recordset($2::jsonb) as x(id text, name text, kind text, "installmentAmount" numeric,
               "totalInstallments" integer, "remainingInstallments" integer, "nextPaymentDate" date, frequency text,
-              "endDate" date, "createdAt" timestamptz, "updatedAt" timestamptz)`,
+              "endDate" date, category text, "purchaseDate" date, "createdAt" timestamptz, "updatedAt" timestamptz)`,
       [userId, JSON.stringify(iso(data.debts))],
     ),
 

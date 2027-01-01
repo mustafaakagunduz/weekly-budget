@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, CalendarRange, Plus, Receipt } from 'lucide-react';
 import { useBudget } from '../state/BudgetContext';
-import { getCategoryTotals, isDateInPeriod } from '../lib/budget';
+import { getCategoryTotals, getInstallmentSpending, isDateInPeriod } from '../lib/budget';
 import { CATEGORIES } from '../lib/categories';
 import { formatDayLong, formatISODate, formatRange, parseISODate, toISODate } from '../lib/dates';
 import { formatMoney, formatPercent, formatWeeks, weeksCount } from '../lib/format';
@@ -14,22 +14,38 @@ import { Button, Card, CardHeader, EmptyState, ProgressBar, cx } from '../compon
 import type { Route } from '../App';
 
 export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
-  const { data, summary: s, today, addExpense } = useBudget();
+  const { data, summary: s, today, addExpense, addDebt } = useBudget();
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const c = data.settings.currency;
   const money = (v: number) => formatMoney(v, c);
 
   const inPeriod = data.expenses.filter((e) => isDateInPeriod(e.date, s.period));
-  const recent = [...inPeriod].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
-  const byCategory = getCategoryTotals(inPeriod);
+  const todayDay = parseISODate(today) ?? 0;
+  // Son harcamalar: normal harcamalar + dönem içinde yapılmış taksitli alışverişler (toplam tutarıyla).
+  const recent = [
+    ...inPeriod.map((e) => ({ id: e.id, name: e.name, date: e.date, category: e.category, amount: e.amount, createdAt: e.createdAt, installments: null as null | { count: number; each: number } })),
+    ...data.debts
+      .filter((d) => d.purchaseDate && d.category && isDateInPeriod(d.purchaseDate, s.period))
+      .map((d) => ({
+        id: d.id,
+        name: d.name,
+        date: d.purchaseDate as string,
+        category: d.category ?? 'other',
+        amount: d.installmentAmount * d.totalInstallments,
+        createdAt: d.createdAt,
+        installments: { count: d.totalInstallments, each: d.installmentAmount },
+      })),
+  ]
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5);
+  const byCategory = getCategoryTotals([...inPeriod, ...getInstallmentSpending(data.debts, s.period, todayDay)]);
   const categoryRows = CATEGORIES.map((cat) => ({ cat, total: byCategory.get(cat.id) ?? 0 }))
     .filter((r) => r.total > 0)
     .sort((a, b) => b.total - a.total);
   const maxCat = categoryRows[0]?.total ?? 0;
 
   // Bu haftanın kullanım oranı ve kalan günü (bugün dahil); işaret, haftada geçen zamanı gösterir.
-  const todayDay = parseISODate(today) ?? 0;
   const cw = s.currentWeek;
   const weekUsagePercent = cw ? (cw.allowance > 0.005 ? (cw.spent / cw.allowance) * 100 : cw.spent > 0.005 ? 100 : 0) : 0;
   const daysLeftInWeek = cw ? Math.max(0, cw.endDay - todayDay + 1) : 0;
@@ -292,9 +308,17 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
                     <p className="truncate text-sm text-zinc-100">{e.name}</p>
                     <p className="text-xs text-zinc-500">
                       {formatISODate(e.date)} · {t(`categories.${e.category}`)}
+                      {e.installments && ` · ${t('expenses.installmentBadge')}`}
                     </p>
                   </div>
-                  <span className="text-sm tabular-nums text-zinc-100">{formatMoney(e.amount, c, { precision: 'auto' })}</span>
+                  <div className="text-right">
+                    <p className="text-sm tabular-nums text-zinc-100">{formatMoney(e.amount, c, { precision: 'auto' })}</p>
+                    {e.installments && (
+                      <p className="text-[11px] tabular-nums text-zinc-500">
+                        {t('expenses.installmentLine', { count: e.installments.count, amount: formatMoney(e.installments.each, c, { precision: 'auto' }) })}
+                      </p>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -313,6 +337,7 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
         periodEnd={toISODate(s.period.endDay)}
         fixed={data.fixed}
         debts={data.debts}
+        onSubmitInstallment={addDebt}
       />
     </div>
   );

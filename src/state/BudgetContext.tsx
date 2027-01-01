@@ -76,7 +76,7 @@ function clean<T extends object>(input: T): T {
     if (v === undefined || v === null) continue;
     if (typeof v === 'string') {
       const t = v.trim();
-      if (t === '' && (k === 'note' || k === 'endDate' || k === 'targetDate')) continue;
+      if (t === '' && (k === 'note' || k === 'endDate' || k === 'targetDate' || k === 'purchaseDate' || k === 'category')) continue;
       out[k] = t;
     } else if (typeof v === 'number' && (k === 'amount' || k === 'installmentAmount')) out[k] = round2(v);
     else out[k] = v;

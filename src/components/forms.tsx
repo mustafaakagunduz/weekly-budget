@@ -22,7 +22,7 @@ import { DEBT_KINDS, FIXED_KINDS, FREQUENCIES, RECURRING_FREQUENCIES } from '../
 import { T, useI18n } from '../i18n/react';
 import type { TFn } from '../i18n/react';
 import { amountToInput, formatMoney, parseAmount, round2 } from '../lib/format';
-import { findPossibleDuplicate } from '../lib/budget';
+import { defaultFirstInstallment, findPossibleDuplicate } from '../lib/budget';
 import { AmountInput } from './AmountInput';
 import { Button, Field, Input, Modal, Select, Textarea } from './ui';
 
@@ -108,13 +108,15 @@ export interface ExpenseFormProps {
   maxDate?: ISODate;
   /** true ise kategori ve tarih önceden seçilmez; kullanıcı kaydetmeden önce kendisi seçmelidir. */
   requireChoice?: boolean;
+  /** Verilirse (ve yeni kayıtsa) "Taksitli" seçeneği çıkar; taksitli alışveriş borç olarak kaydedilir. */
+  onSubmitInstallment?: (input: DebtInput) => void;
 }
 
 export function ExpenseForm(props: ExpenseFormProps) {
   return props.open ? <ExpenseFormInner {...props} /> : null;
 }
 
-function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false }: ExpenseFormProps) {
+function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false, onSubmitInstallment }: ExpenseFormProps) {
   const [name, setName] = useState(initial?.name ?? '');
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [date, setDate] = useState(initial?.date ?? (requireChoice ? '' : today));
@@ -122,19 +124,46 @@ function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial
   const [category, setCategory] = useState<CategoryId | ''>(initial?.category ?? (requireChoice ? '' : 'daily'));
   const [note, setNote] = useState(initial?.note ?? '');
   const [submitted, setSubmitted] = useState(false);
+  const canInstall = !!onSubmitInstallment && !initial;
+  const [installment, setInstallment] = useState(false);
+  const [count, setCount] = useState('');
+  // Kullanıcı ilk taksit tarihini değiştirmedikçe alışveriş tarihinden bir ay sonrası önerilir.
+  const [firstDate, setFirstDate] = useState('');
+  const effectiveFirst = firstDate || (isValidISODate(date) ? (defaultFirstInstallment(date) ?? '') : '');
+  const [kind, setKind] = useState<DebtKind>('creditCard');
+
+  const countN = Number(count);
+  const parsedTotal = parseAmount(amount);
+  const perInstallment = parsedTotal !== null && Number.isInteger(countN) && countN >= 2 ? round2(parsedTotal / countN) : null;
 
   const errors = {
     name: required(t, name),
     amount: amountError(t, amount),
     category: category ? null : t('forms.chooseCategory'),
     date: !isValidISODate(date) ? t('forms.invalidDate') : maxDate && date > maxDate ? t('forms.onlyPastExpenses') : null,
+    count: !installment || (Number.isInteger(countN) && countN >= 2 && countN <= 1000) ? null : t('forms.installmentCountRange'),
+    first: !installment || (isValidISODate(effectiveFirst) && effectiveFirst >= date) ? null : t('forms.firstInstallmentInvalid'),
   };
-  const outside = isValidISODate(date) && (date < periodStart || date > periodEnd);
-  const dup = findPossibleDuplicate(parseAmount(amount) ?? 0, fixed, debts);
+  const outside = !installment && isValidISODate(date) && (date < periodStart || date > periodEnd);
+  const dup = installment ? null : findPossibleDuplicate(parseAmount(amount) ?? 0, fixed, debts);
 
   const submit = () => {
     setSubmitted(true);
-    if (errors.name || errors.amount || errors.date || errors.category || !category) return false;
+    if (Object.values(errors).some(Boolean) || !category) return false;
+    if (installment && onSubmitInstallment && perInstallment !== null) {
+      onSubmitInstallment({
+        name,
+        kind,
+        installmentAmount: perInstallment,
+        totalInstallments: countN,
+        remainingInstallments: countN,
+        nextPaymentDate: effectiveFirst,
+        frequency: 'monthly',
+        category,
+        purchaseDate: date,
+      });
+      return true;
+    }
     onSubmit({ name, amount: parseAmount(amount) as number, date, category, note });
     return true;
   };
@@ -145,10 +174,10 @@ function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial
         <Input id="e-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('forms.expenseNamePlaceholder')} maxLength={200} invalid={submitted && !!errors.name} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('forms.amount')} htmlFor="e-amount" error={submitted ? errors.amount : null}>
+        <Field label={installment ? t('forms.totalAmount') : t('forms.amount')} htmlFor="e-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="e-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} />
         </Field>
-        <Field label={t('forms.date')} htmlFor="e-date" error={submitted ? errors.date : null}>
+        <Field label={installment ? t('forms.purchaseDate') : t('forms.date')} htmlFor="e-date" error={submitted ? errors.date : null}>
           <Input id="e-date" type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} invalid={submitted && !!errors.date} />
         </Field>
       </div>
@@ -166,9 +195,47 @@ function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial
           ))}
         </Select>
       </Field>
-      <Field label={t('forms.noteOptional')} htmlFor="e-note">
-        <Textarea id="e-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
-      </Field>
+      {canInstall && (
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-300">
+          <input type="checkbox" checked={installment} onChange={(e) => setInstallment(e.target.checked)} className="h-4 w-4 accent-emerald-400" />
+          {t('forms.installmentToggle')}
+        </label>
+      )}
+      {installment ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label={t('forms.installmentCount')} htmlFor="e-count" error={submitted ? errors.count : null}>
+              <Input id="e-count" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} placeholder="6" invalid={submitted && !!errors.count} />
+            </Field>
+            <Field label={t('forms.firstInstallment')} htmlFor="e-first" error={submitted ? errors.first : null}>
+              <Input id="e-first" type="date" value={effectiveFirst} min={date || undefined} onChange={(e) => setFirstDate(e.target.value)} invalid={submitted && !!errors.first} />
+            </Field>
+            <Field label={t('forms.paymentMethod')} htmlFor="e-kind">
+              <Select id="e-kind" value={kind} onChange={(e) => setKind(e.target.value as DebtKind)}>
+                {DEBT_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {t(`debtKind.${k}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          {perInstallment !== null && (
+            <p className="-mt-2 text-xs text-zinc-500">
+              <T
+                k="forms.installmentPreview"
+                values={{ count: countN, amount: formatMoney(perInstallment, currency, { precision: 'auto' }) }}
+                components={{ hl: <span className="tabular-nums text-zinc-300" /> }}
+              />
+            </p>
+          )}
+          <Callout tone="info">{t('forms.installmentInfo')}</Callout>
+        </>
+      ) : (
+        <Field label={t('forms.noteOptional')} htmlFor="e-note">
+          <Textarea id="e-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
+        </Field>
+      )}
       {outside && (
         <Callout>
           <T k="forms.outsidePeriod" values={{ start: formatISODate(periodStart), end: formatISODate(periodEnd) }} components={{ strong: <strong /> }} />
@@ -369,6 +436,7 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
   const [nextDate, setNextDate] = useState(initial?.nextPaymentDate ?? defaultDate);
   const [frequency, setFrequency] = useState<RecurringFrequency>(initial?.frequency ?? 'monthly');
   const [endDate, setEndDate] = useState(initial?.endDate ?? '');
+  const [category, setCategory] = useState<CategoryId | ''>(initial?.category ?? '');
   const [submitted, setSubmitted] = useState(false);
 
   const totalN = Number(total);
@@ -402,6 +470,8 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
       nextPaymentDate: nextDate,
       frequency,
       endDate: endDate || undefined,
+      category: category || undefined,
+      purchaseDate: initial?.purchaseDate,
     });
     return true;
   };
@@ -427,6 +497,16 @@ function DebtFormInner({ open, onClose, onSubmit, title, initial, currency, defa
           <Input id="d-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} invalid={submitted && !!errors.name} />
         </Field>
       </div>
+      <Field label={t('forms.spendingCategoryOptional')} htmlFor="d-cat" hint={t('forms.spendingCategoryHint')}>
+        <Select id="d-cat" value={category} onChange={(e) => setCategory(e.target.value as CategoryId | '')}>
+          <option value="">{t('forms.noCategory')}</option>
+          {CATEGORIES.map((c) => (
+            <option key={c.id} value={c.id}>
+              {t(`categories.${c.id}`)}
+            </option>
+          ))}
+        </Select>
+      </Field>
 
       <div className="inline-flex rounded-xl border border-white/[0.08] bg-black/30 p-1 text-xs" role="radiogroup" aria-label={t('forms.amountType')}>
         {(['installment', 'total'] as const).map((m) => (

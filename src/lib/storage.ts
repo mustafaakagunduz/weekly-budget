@@ -201,6 +201,8 @@ export function sanitizeDebt(raw: unknown): Debt | null {
     nextPaymentDate: raw.nextPaymentDate,
     frequency: freq,
     ...(isValidISODate(raw.endDate) ? { endDate: raw.endDate } : {}),
+    ...(isCategoryId(raw.category) ? { category: raw.category } : {}),
+    ...(isValidISODate(raw.purchaseDate) ? { purchaseDate: raw.purchaseDate } : {}),
   };
 }
 

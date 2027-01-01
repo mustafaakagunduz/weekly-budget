@@ -83,6 +83,10 @@ export interface Debt {
   nextPaymentDate: ISODate;
   frequency: RecurringFrequency;
   endDate?: ISODate;
+  /** Taksitli alışverişin harcama kategorisi; dönem içinde ödenen taksitler bu kategoriye sayılır. */
+  category?: CategoryId;
+  /** Taksitli alışverişin yapıldığı gün (son harcamalar listesinde gösterilir). */
+  purchaseDate?: ISODate;
   createdAt: string;
   updatedAt: string;
 }
@@ -126,5 +130,5 @@ export type PlannedInput = Pick<PlannedExpense, 'name' | 'amount' | 'category' |
 export type FixedInput = Pick<FixedExpense, 'name' | 'kind' | 'amount' | 'frequency' | 'startDate' | 'endDate'>;
 export type DebtInput = Pick<
   Debt,
-  'name' | 'kind' | 'installmentAmount' | 'totalInstallments' | 'remainingInstallments' | 'nextPaymentDate' | 'frequency' | 'endDate'
+  'name' | 'kind' | 'installmentAmount' | 'totalInstallments' | 'remainingInstallments' | 'nextPaymentDate' | 'frequency' | 'endDate' | 'category' | 'purchaseDate'
 >;

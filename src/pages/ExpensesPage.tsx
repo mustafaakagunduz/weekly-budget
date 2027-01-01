@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
-import type { CategoryId, Expense } from '../types';
+import type { CategoryId, Debt, Expense } from '../types';
 import { useBudget } from '../state/BudgetContext';
 import { calculateTotal, isDateInPeriod } from '../lib/budget';
 import { CATEGORIES } from '../lib/categories';
@@ -9,13 +9,18 @@ import { formatMoney } from '../lib/format';
 import { getIntlLocale } from '../lib/locale';
 import { T, useI18n } from '../i18n/react';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { ExpenseForm } from '../components/forms';
+import { DebtForm, ExpenseForm } from '../components/forms';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, Input, PageHeader, Select } from '../components/ui';
 
 type SortKey = 'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc';
 
+/** Listedeki satır: normal harcama ya da taksitli alışveriş (kategorili, alış tarihli borç). */
+type Row =
+  | { type: 'expense'; id: string; name: string; note?: string; date: string; category: CategoryId; amount: number; createdAt: string; item: Expense }
+  | { type: 'installment'; id: string; name: string; note?: undefined; date: string; category: CategoryId; amount: number; createdAt: string; item: Debt };
+
 /** Sıralama seçenekleri. Etiketler: expenses.sort.<anahtar> */
-const SORTS: Record<SortKey, { cmp: (a: Expense, b: Expense) => number }> = {
+const SORTS: Record<SortKey, { cmp: (a: Row, b: Row) => number }> = {
   'date-desc': { cmp: (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) },
   'date-asc': { cmp: (a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) },
   'amount-desc': { cmp: (a, b) => b.amount - a.amount },
@@ -23,25 +28,43 @@ const SORTS: Record<SortKey, { cmp: (a: Expense, b: Expense) => number }> = {
 };
 
 export function ExpensesPage() {
-  const { data, summary, today, addExpense, updateExpense, deleteExpense } = useBudget();
+  const { data, summary, today, addExpense, updateExpense, deleteExpense, addDebt, updateDebt, deleteDebt } = useBudget();
   const { t, lang } = useI18n();
   const c = data.settings.currency;
   const [category, setCategory] = useState<CategoryId | 'all'>('all');
   const [sort, setSort] = useState<SortKey>('date-desc');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Expense | 'new' | null>(null);
-  const [deleting, setDeleting] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState<Row | null>(null);
+  const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
 
   const list = useMemo(() => {
     const locale = getIntlLocale(lang);
     const q = query.trim().toLocaleLowerCase(locale);
-    return data.expenses
+    const rows: Row[] = [
+      ...data.expenses.map((e): Row => ({ type: 'expense', id: e.id, name: e.name, note: e.note, date: e.date, category: e.category, amount: e.amount, createdAt: e.createdAt, item: e })),
+      ...data.debts
+        .filter((d) => d.purchaseDate && d.category)
+        .map((d): Row => ({
+          type: 'installment',
+          id: d.id,
+          name: d.name,
+          date: d.purchaseDate as string,
+          category: d.category ?? 'other',
+          amount: d.installmentAmount * d.totalInstallments,
+          createdAt: d.createdAt,
+          item: d,
+        })),
+    ];
+    return rows
       .filter((e) => category === 'all' || e.category === category)
       .filter((e) => !q || e.name.toLocaleLowerCase(locale).includes(q) || e.note?.toLocaleLowerCase(locale).includes(q))
       .sort(SORTS[sort].cmp);
-  }, [data.expenses, category, sort, query, lang]);
+  }, [data.expenses, data.debts, category, sort, query, lang]);
 
-  const filteredTotal = calculateTotal(list.filter((e) => isDateInPeriod(e.date, summary.period)));
+  // Taksitler bütçeye borç olarak yansır; dönem toplamı yalnızca normal harcamaları sayar.
+  const filteredTotal = calculateTotal(list.filter((e) => e.type === 'expense' && isDateInPeriod(e.date, summary.period)));
+  const hasAny = data.expenses.length > 0 || data.debts.some((d) => d.purchaseDate && d.category);
   const periodStart = toISODate(summary.period.startDay);
   const periodEnd = toISODate(summary.period.endDay);
 
@@ -83,10 +106,10 @@ export function ExpensesPage() {
         {list.length === 0 ? (
           <EmptyState
             icon={<Receipt size={20} />}
-            title={data.expenses.length ? t('expenses.noMatchTitle') : t('expenses.emptyTitle')}
-            description={data.expenses.length ? t('expenses.noMatchDescription') : t('expenses.emptyDescription')}
+            title={hasAny ? t('expenses.noMatchTitle') : t('expenses.emptyTitle')}
+            description={hasAny ? t('expenses.noMatchDescription') : t('expenses.emptyDescription')}
             action={
-              !data.expenses.length && (
+              !hasAny && (
                 <Button variant="primary" onClick={() => setEditing('new')}>
                   <Plus size={16} /> {t('expenses.addFirst')}
                 </Button>
@@ -96,25 +119,34 @@ export function ExpensesPage() {
         ) : (
           <ul className="divide-y divide-white/[0.05]">
             {list.map((e) => {
-              const outside = !isDateInPeriod(e.date, summary.period);
-              const future = e.date > today;
+              const inst = e.type === 'installment';
+              const outside = !inst && !isDateInPeriod(e.date, summary.period);
+              const future = !inst && e.date > today;
               return (
-                <li key={e.id} className="group flex items-center gap-3 px-4 py-3">
+                <li key={`${e.type}:${e.id}`} className="group flex items-center gap-3 px-4 py-3">
                   <CategoryIcon category={e.category} />
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 text-sm text-zinc-100">
                       <span className="truncate">{e.name}</span>
                       {outside && <Badge className="bg-zinc-500/15 text-zinc-400">{t('expenses.outsidePeriod')}</Badge>}
                       {!outside && future && <Badge className="bg-sky-500/15 text-sky-300">{t('expenses.future')}</Badge>}
+                      {inst && <Badge className="bg-amber-500/15 text-amber-300">{t('expenses.installmentBadge')}</Badge>}
                     </p>
                     <p className="truncate text-xs text-zinc-500">
                       {formatISODate(e.date)} · {t(`categories.${e.category}`)}
                       {e.note && ` · ${e.note}`}
                     </p>
                   </div>
-                  <span className={`text-sm font-medium tabular-nums ${outside ? 'text-zinc-500 line-through' : 'text-zinc-100'}`}>{formatMoney(e.amount, c, { precision: 'auto' })}</span>
+                  <div className="text-right">
+                    <p className={`text-sm font-medium tabular-nums ${outside ? 'text-zinc-500 line-through' : 'text-zinc-100'}`}>{formatMoney(e.amount, c, { precision: 'auto' })}</p>
+                    {inst && (
+                      <p className="text-[11px] tabular-nums text-zinc-500">
+                        {t('expenses.installmentLine', { count: e.item.totalInstallments, amount: formatMoney(e.item.installmentAmount, c, { precision: 'auto' }) })}
+                      </p>
+                    )}
+                  </div>
                   <div className="flex sm:opacity-60 sm:group-hover:opacity-100">
-                    <IconButton label={t('common.edit')} onClick={() => setEditing(e)}>
+                    <IconButton label={t('common.edit')} onClick={() => (e.type === 'installment' ? setEditingDebt(e.item) : setEditing(e.item))}>
                       <Pencil size={14} />
                     </IconButton>
                     <IconButton label={t('common.delete')} onClick={() => setDeleting(e)} className="hover:text-rose-300">
@@ -153,15 +185,30 @@ export function ExpensesPage() {
         periodEnd={periodEnd}
         fixed={data.fixed}
         debts={data.debts}
+        onSubmitInstallment={addDebt}
+      />
+      <DebtForm
+        open={editingDebt !== null}
+        onClose={() => setEditingDebt(null)}
+        onSubmit={(input) => editingDebt && updateDebt(editingDebt.id, input)}
+        title={t('expenses.installmentEditTitle')}
+        initial={editingDebt ?? undefined}
+        currency={c}
+        defaultDate={today}
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={t('expenses.deleteTitle')}
-        message={deleting && t('expenses.deleteMessage', { name: deleting.name, amount: formatMoney(deleting.amount, c, { precision: 'auto' }) })}
+        title={deleting?.type === 'installment' ? t('expenses.installmentDeleteTitle') : t('expenses.deleteTitle')}
+        message={
+          deleting &&
+          (deleting.type === 'installment'
+            ? t('expenses.installmentDeleteMessage', { name: deleting.name })
+            : t('expenses.deleteMessage', { name: deleting.name, amount: formatMoney(deleting.amount, c, { precision: 'auto' }) }))
+        }
         confirmLabel={t('common.delete')}
         onCancel={() => setDeleting(null)}
         onConfirm={() => {
-          if (deleting) deleteExpense(deleting.id);
+          if (deleting) (deleting.type === 'installment' ? deleteDebt : deleteExpense)(deleting.id);
           setDeleting(null);
         }}
       />

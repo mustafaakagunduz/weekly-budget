@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppData, Debt, Expense, FixedExpense } from '../types';
 import {
+  defaultFirstInstallment,
   findDuplicateDebts,
+  getInstallmentSpending,
   findPossibleDuplicate,
   getDebtInPeriod,
   getExpectedIncome,
@@ -458,5 +460,23 @@ describe('boş başlangıç yapılandırması', () => {
     expect(s.savingsTarget).toBe(0);
     expect(s.obligationsTotal).toBe(0);
     expect(createInitialData()).toEqual(data);
+  });
+});
+
+describe('taksitli alışveriş', () => {
+  const period = getTrackingPeriod({ startDate: '2026-01-01', endDate: '2026-12-31' });
+
+  it('ilk taksit varsayılanı bir ay sonrası, ay sonu kırpılır', () => {
+    expect(defaultFirstInstallment('2026-03-15')).toBe('2026-04-15');
+    expect(defaultFirstInstallment('2026-01-31')).toBe('2026-02-28');
+    expect(defaultFirstInstallment('bozuk')).toBeNull();
+  });
+
+  it('yalnızca kategorili borçların bugüne kadar ödenen taksitlerini sayar', () => {
+    const phone = debt({ id: 'p', category: 'tech', installmentAmount: 2000, totalInstallments: 6, remainingInstallments: 6, nextPaymentDate: '2026-02-10', frequency: 'monthly' });
+    const loan = debt({ id: 'l', nextPaymentDate: '2026-01-05' });
+    // 10 Şubat, 10 Mart, 10 Nisan ödendi; 10 Mayıs henüz gelmedi.
+    expect(getInstallmentSpending([phone, loan], period, day('2026-05-01'))).toEqual([{ category: 'tech', amount: 6000 }]);
+    expect(getInstallmentSpending([phone], period, day('2026-01-20'))).toEqual([]);
   });
 });

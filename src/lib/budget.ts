@@ -25,9 +25,9 @@
  * gün sayısı oranında pay alır.
  */
 import type { CategoryId, Debt, Expense, FixedExpense, IncomeSettings, ISODate, PlannedExpense, Settings, SurplusMode } from '../types';
-import { mondayOf, parseISODate } from './dates';
+import { mondayOf, parseISODate, toISODate } from './dates';
 import { round2 } from './format';
-import { occurrencesInWindow } from './recurrence';
+import { nthOccurrence, occurrencesInWindow } from './recurrence';
 
 /** Kuruş altı farkları yok saymak için tolerans. */
 const EPSILON = 0.005;
@@ -434,6 +434,26 @@ export function getCategoryTotals(expenses: readonly Pick<Expense, 'amount' | 'c
   const map = new Map<CategoryId, number>();
   for (const e of expenses) map.set(e.category, round2((map.get(e.category) ?? 0) + e.amount));
   return map;
+}
+
+/**
+ * Kategorili (taksitli alışveriş) borçların dönem içinde bugüne kadar ödenen taksitleri, kategori başına tek kayıt.
+ * getCategoryTotals'a harcamalarla birlikte verilebilir.
+ */
+export function getInstallmentSpending(debts: readonly Debt[], period: TrackingPeriod, todayDay: number): { amount: number; category: CategoryId }[] {
+  const out: { amount: number; category: CategoryId }[] = [];
+  for (const d of debts) {
+    if (!d.category) continue;
+    const paid = getDebtInPeriod(d, period).days.filter((day) => day <= todayDay).length;
+    if (paid > 0) out.push({ category: d.category, amount: round2(paid * d.installmentAmount) });
+  }
+  return out;
+}
+
+/** Bir aylık taksit planının ilk ödeme günü için varsayılan: alışverişten bir ay sonra (ay sonu kırpılır). */
+export function defaultFirstInstallment(purchaseDate: ISODate): ISODate | null {
+  const day = parseISODate(purchaseDate);
+  return day === null ? null : toISODate(nthOccurrence(day, 'monthly', 1));
 }
 
 // ---------------------------------------------------------------- Mükerrer kayıt kontrolü

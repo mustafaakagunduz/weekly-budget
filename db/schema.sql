@@ -58,10 +58,16 @@ create table if not exists debts (
   next_payment_date date not null,
   frequency text not null,
   end_date date,
+  category text,
+  purchased_on date,
   created_at timestamptz not null,
   updated_at timestamptz not null,
   primary key (user_id, id)
 );
+
+-- Sonradan eklenen sütunlar (var olan tablolar için).
+alter table debts add column if not exists category text;
+alter table debts add column if not exists purchased_on date;
 
 create table if not exists expenses (
   user_id uuid not null references users(id) on delete cascade,

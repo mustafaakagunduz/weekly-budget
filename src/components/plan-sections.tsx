@@ -307,7 +307,10 @@ export function DebtSection({ items, period, currency, today, onAdd, onUpdate, o
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setExpanded(isOpen ? null : d.id)} aria-expanded={isOpen}>
                     <p className="flex flex-wrap items-center gap-2 truncate text-sm text-zinc-100">
                       {d.name}
-                      <span className="text-xs text-zinc-500">{t(`debtKind.${d.kind}`)}</span>
+                      <span className="text-xs text-zinc-500">
+                        {t(`debtKind.${d.kind}`)}
+                        {d.category && ` · ${t(`categories.${d.category}`)}`}
+                      </span>
                       {duplicates.has(d.id) && <Badge className="bg-amber-500/15 text-amber-300">{t('planSections.possibleDuplicate')}</Badge>}
                     </p>
                     <p className="text-xs text-zinc-500 tabular-nums">
@@ -464,7 +467,7 @@ const DISTRIBUTION_COLORS: Record<DistributionId, { fill: string; stroke: string
   debts: { fill: 'bg-amber-400', stroke: 'stroke-amber-400' },
   savings: { fill: 'bg-emerald-400', stroke: 'stroke-emerald-400' },
   spent: { fill: 'bg-rose-400', stroke: 'stroke-rose-400' },
-  remaining: { fill: 'bg-zinc-500', stroke: 'stroke-zinc-500' },
+  remaining: { fill: 'bg-violet-400', stroke: 'stroke-violet-400' },
 };
 
 /** Gelirin (+ başlangıç bakiyesinin) kalemlere dağılımı; sıfır olan kalemler atlanır. */
