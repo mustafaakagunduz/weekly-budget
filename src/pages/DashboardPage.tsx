@@ -1,22 +1,26 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, ArrowRight, CalendarRange, Plus, Receipt } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CalendarRange, ChevronRight, Plus, Receipt } from 'lucide-react';
 import { useBudget } from '../state/BudgetContext';
 import { getCategoryTotals, getInstallmentSpending, isDateInPeriod } from '../lib/budget';
 import { CATEGORIES } from '../lib/categories';
 import { formatDayLong, formatISODate, formatRange, parseISODate, toISODate } from '../lib/dates';
-import { formatMoney, formatPercent, formatWeeks, weeksCount } from '../lib/format';
+import { formatMoney, formatPercent, formatWeeks } from '../lib/format';
 import { T, useI18n } from '../i18n/react';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { ExpenseForm } from '../components/forms';
 import { IncomeDistributionDonut } from '../components/plan-sections';
-import { Button, Card, CardHeader, EmptyState, ProgressBar, cx } from '../components/ui';
+import { Button, Card, CardHeader, EmptyState, Modal, ProgressBar, cx } from '../components/ui';
+import { StatBreakdown } from '../components/StatBreakdown';
+import type { StatId } from '../components/StatBreakdown';
+import type { TranslationKey } from '../i18n/keys';
 import type { Route } from '../App';
 
 export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
   const { data, summary: s, today, addExpense, addDebt } = useBudget();
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
+  const [breakdown, setBreakdown] = useState<StatId | null>(null);
   const c = data.settings.currency;
   const money = (v: number) => formatMoney(v, c);
 
@@ -84,24 +88,6 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
                 <p className="mt-3 text-sm text-zinc-400 tabular-nums">
                   {t('dashboard.weekSpent', { spent: money(s.currentWeek.spent) })}
                 </p>
-                {s.surplusMode === 'carry' ? (
-                  <p className="mt-1 text-xs text-zinc-500 tabular-nums">
-                    {t('dashboard.carryBase', { amount: money(s.currentWeek.base) })}
-                    {s.currentWeek.carriedIn > 0.005 && t('dashboard.carryIn', { amount: money(s.currentWeek.carriedIn) })}
-                    {s.currentWeek.overrunShare > 0.005 && t('dashboard.carryOverrun', { amount: money(s.currentWeek.overrunShare) })}
-                  </p>
-                ) : (
-                  s.weeklyAllowance !== null && (
-                    <p className="mt-1 text-xs text-zinc-500 tabular-nums">
-                      {t('dashboard.distributeFormula', {
-                        amount: money(s.weeklyAllowance),
-                        remaining: money(s.remainingBudget),
-                        weeks: formatWeeks(s.remainingWeeks),
-                        count: weeksCount(s.remainingWeeks),
-                      })}
-                    </p>
-                  )
-                )}
               </>
             ) : s.weeklyAllowance === null ? (
               <>
@@ -178,25 +164,14 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
         </div>
       </Card>
 
-      {/* --- Finansal tablo: 8 temel kalem --- */}
+      {/* --- Finansal tablo: 8 temel kalem; tıklanınca hesap dökümü açılır --- */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat id="income" onOpen={setBreakdown} label={t('dashboard.stats.expectedIncome')} value={money(s.income.total)} />
+        <Stat id="obligations" onOpen={setBreakdown} label={t('dashboard.stats.obligations')} value={money(s.obligationsTotal)} tone="muted" />
+        <Stat id="afterObligations" onOpen={setBreakdown} label={t('dashboard.stats.afterObligations')} value={money(s.discretionaryTotal)} />
         <Stat
-          label={t('dashboard.stats.expectedIncome')}
-          value={money(s.income.total)}
-          hint={
-            s.startingBalance > 0
-              ? t('dashboard.stats.startingBalanceHint', { amount: money(s.startingBalance) })
-              : t('dashboard.stats.salaryHint', { amount: money(data.settings.income.monthlySalary), count: data.settings.income.salaryMonths })
-          }
-        />
-        <Stat
-          label={t('dashboard.stats.obligations')}
-          value={money(s.obligationsTotal)}
-          hint={t('dashboard.stats.obligationsHint', { fixed: money(s.fixedTotal), debt: money(s.debtTotal) })}
-          tone="muted"
-        />
-        <Stat label={t('dashboard.stats.afterObligations')} value={money(s.discretionaryTotal)} hint={t('dashboard.stats.afterObligationsHint')} />
-        <Stat
+          id="savings"
+          onOpen={setBreakdown}
           label={t('dashboard.stats.savingsTarget')}
           value={
             <>
@@ -206,20 +181,10 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
           }
           title={`${money(s.savings.achieved)} / ${money(s.savingsTarget)}`}
         />
-        <Stat
-          label={t('dashboard.stats.variableBudget')}
-          value={money(s.variableBudget)}
-          hint={t('dashboard.stats.variableBudgetHint')}
-          tone={s.variableBudget < 0 ? 'rose' : undefined}
-        />
-        <Stat label={t('dashboard.stats.totalSpent')} value={money(s.totalSpent)} hint={t('dashboard.stats.transactions', { count: inPeriod.length })} />
-        <Stat label={t('dashboard.stats.remainingBudget')} value={money(s.remainingBudget)} tone={s.remainingBudget < 0 ? 'rose' : 'emerald'} />
-        <Stat
-          label={t('dashboard.stats.creditCard')}
-          value={money(s.creditCardOutstanding)}
-          hint={s.creditCardCount ? t('dashboard.stats.creditCardHint', { count: s.creditCardCount }) : t('dashboard.stats.noCreditCard')}
-          tone="muted"
-        />
+        <Stat id="variableBudget" onOpen={setBreakdown} label={t('dashboard.stats.variableBudget')} value={money(s.variableBudget)} tone={s.variableBudget < 0 ? 'rose' : undefined} />
+        <Stat id="totalSpent" onOpen={setBreakdown} label={t('dashboard.stats.totalSpent')} value={money(s.totalSpent)} />
+        <Stat id="remainingBudget" onOpen={setBreakdown} label={t('dashboard.stats.remainingBudget')} value={money(s.remainingBudget)} tone={s.remainingBudget < 0 ? 'rose' : 'emerald'} />
+        <Stat id="creditCard" onOpen={setBreakdown} label={t('dashboard.stats.creditCard')} value={money(s.creditCardOutstanding)} tone="muted" />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -326,6 +291,10 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
         </Card>
       </div>
 
+      <Modal open={breakdown !== null} onClose={() => setBreakdown(null)} title={breakdown ? t(STAT_LABELS[breakdown]) : ''}>
+        {breakdown && <StatBreakdown id={breakdown} summary={s} data={data} />}
+      </Modal>
+
       <ExpenseForm
         open={adding}
         onClose={() => setAdding(false)}
@@ -343,13 +312,34 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
   );
 }
 
-function Stat({ label, value, hint, tone, title }: { label: string; value: ReactNode; hint?: string; tone?: 'rose' | 'emerald' | 'muted'; title?: string }) {
+const STAT_LABELS = {
+  income: 'dashboard.stats.expectedIncome',
+  obligations: 'dashboard.stats.obligations',
+  afterObligations: 'dashboard.stats.afterObligations',
+  savings: 'dashboard.stats.savingsTarget',
+  variableBudget: 'dashboard.stats.variableBudget',
+  totalSpent: 'dashboard.stats.totalSpent',
+  remainingBudget: 'dashboard.stats.remainingBudget',
+  creditCard: 'dashboard.stats.creditCard',
+} as const satisfies Record<StatId, TranslationKey>;
+
+function Stat({ id, onOpen, label, value, tone, title }: { id: StatId; onOpen: (id: StatId) => void; label: string; value: ReactNode; tone?: 'rose' | 'emerald' | 'muted'; title?: string }) {
+  const { t } = useI18n();
   return (
-    <Card className="p-4">
-      <p className="text-xs text-zinc-500">{label}</p>
-      <p title={title} className={cx('mt-1.5 truncate text-lg font-semibold tabular-nums sm:text-xl', tone === 'rose' ? 'text-rose-300' : tone === 'emerald' ? 'text-emerald-300' : tone === 'muted' ? 'text-zinc-300' : 'text-zinc-50')}>{value}</p>
-      {hint && <p className="mt-0.5 truncate text-[11px] text-zinc-600">{hint}</p>}
-    </Card>
+    <button
+      type="button"
+      onClick={() => onOpen(id)}
+      aria-label={t('dashboard.stats.showBreakdown', { label })}
+      className="group rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+    >
+      <Card className="h-full p-4 transition-colors group-hover:border-white/[0.14] group-hover:bg-white/[0.02]">
+        <p className="flex items-center justify-between gap-2 text-xs text-zinc-500">
+          {label}
+          <ChevronRight size={13} className="shrink-0 text-zinc-600 transition-colors group-hover:text-zinc-400" />
+        </p>
+        <p title={title} className={cx('mt-1.5 truncate text-lg font-semibold tabular-nums sm:text-xl', tone === 'rose' ? 'text-rose-300' : tone === 'emerald' ? 'text-emerald-300' : tone === 'muted' ? 'text-zinc-300' : 'text-zinc-50')}>{value}</p>
+      </Card>
+    </button>
   );
 }
 

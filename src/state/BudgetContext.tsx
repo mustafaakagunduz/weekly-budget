@@ -94,9 +94,15 @@ function devTodayOverride(): ISODate | null {
   return v && isValidISODate(v) ? v : null;
 }
 
+/**
+ * Örnek veri hesapları için sabit "bugün" (canlıda da geçerli). `developer` hesabı, seed betiğindeki
+ * (scripts/seed-developer.ts) verinin ortasında, Mayıs ayında bir haftadaymış gibi görünür.
+ */
+export const SIMULATED_TODAY: Readonly<Record<string, ISODate>> = { developer: '2027-05-19' };
+
 /** Gün değiştiğinde (gece yarısı, sekmeye dönüldüğünde) "bugün"ü günceller. */
-function useToday(): ISODate {
-  const override = devTodayOverride();
+function useToday(username: string): ISODate {
+  const override = devTodayOverride() ?? SIMULATED_TODAY[username] ?? null;
   const [today, setToday] = useState(localTodayISO);
   useEffect(() => {
     const tick = () => setToday((prev) => (localTodayISO() === prev ? prev : localTodayISO()));
@@ -125,7 +131,7 @@ export function BudgetProvider({
   onSignOut(): void;
   children: ReactNode;
 }) {
-  const today = useToday();
+  const today = useToday(session.username);
   // Tarayıcı depolaması yalnızca cihaza özel "sıfırlamayı geri al" anlık görüntüsü için kullanılır.
   const [{ storage }] = useState(getBrowserStorage);
   const [data, setData] = useState<AppData>(initialData);
