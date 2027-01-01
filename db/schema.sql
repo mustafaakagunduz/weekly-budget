@@ -90,8 +90,12 @@ create table if not exists planned_expenses (
   amount numeric not null,
   category text not null,
   target_date date,
+  installments integer,
   note text,
   created_at timestamptz not null,
   updated_at timestamptz not null,
   primary key (user_id, id)
 );
+
+-- Sonradan eklenen sütun (var olan tablo için).
+alter table planned_expenses add column if not exists installments integer;

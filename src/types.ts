@@ -107,8 +107,13 @@ export interface PlannedExpense {
   name: string;
   amount: number;
   category: CategoryId;
-  /** Planlanan tarih (opsiyonel). */
+  /** Planlanan tarih (opsiyonel; taksitli planda alış tarihi olarak zorunlu). */
   targetDate?: ISODate;
+  /**
+   * Taksit sayısı (2+). Verilirse `amount` toplam tutardır; taksitler planlanan tarihten bir ay sonra başlar
+   * ve aylık ödenir. Tahmini hesapta yalnızca dönem içine düşen taksitler sayılır.
+   */
+  installments?: number;
   note?: string;
   createdAt: string;
   updatedAt: string;
@@ -126,7 +131,7 @@ export interface AppData {
 }
 
 export type ExpenseInput = Pick<Expense, 'name' | 'amount' | 'date' | 'category' | 'note'>;
-export type PlannedInput = Pick<PlannedExpense, 'name' | 'amount' | 'category' | 'targetDate' | 'note'>;
+export type PlannedInput = Pick<PlannedExpense, 'name' | 'amount' | 'category' | 'targetDate' | 'installments' | 'note'>;
 export type FixedInput = Pick<FixedExpense, 'name' | 'kind' | 'amount' | 'frequency' | 'startDate' | 'endDate'>;
 export type DebtInput = Pick<
   Debt,

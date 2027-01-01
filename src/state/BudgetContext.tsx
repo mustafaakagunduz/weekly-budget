@@ -45,6 +45,8 @@ interface BudgetStore {
   deletePlanned(id: string): void;
   /** Planlanan harcamayı gerçek harcamaya dönüştürür (planlanan listeden kaldırılır). */
   convertPlanned(plannedId: string, input: ExpenseInput): void;
+  /** Planlanan harcamayı taksitli alışverişe (borç) dönüştürür (planlanan listeden kaldırılır). */
+  convertPlannedToDebt(plannedId: string, input: DebtInput): void;
 
   addFixed(input: FixedInput): void;
   updateFixed(id: string, input: FixedInput): void;
@@ -228,6 +230,11 @@ export function BudgetProvider({
         const now = stamp();
         const expense = { ...clean(input), id: createId(), createdAt: now, updatedAt: now };
         setData((d) => ({ ...d, planned: d.planned.filter((p) => p.id !== plannedId), expenses: [...d.expenses, expense] }));
+      },
+      convertPlannedToDebt: (plannedId: string, input: DebtInput) => {
+        const now = stamp();
+        const debt = { ...clean(input), id: createId(), createdAt: now, updatedAt: now };
+        setData((d) => ({ ...d, planned: d.planned.filter((p) => p.id !== plannedId), debts: [...d.debts, debt] }));
       },
       updateSettings: (patch: Partial<Settings>) => setData((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
       completeSetup: (draft: AppData) => {

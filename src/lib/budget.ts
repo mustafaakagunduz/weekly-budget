@@ -450,6 +450,34 @@ export function getInstallmentSpending(debts: readonly Debt[], period: TrackingP
   return out;
 }
 
+/** Taksitli planın ilk taksit günü: planlanan tarihten bir ay sonra. Tarih yoksa null. */
+export function plannedFirstInstallment(p: Pick<PlannedExpense, 'targetDate'>): ISODate | null {
+  return p.targetDate ? defaultFirstInstallment(p.targetDate) : null;
+}
+
+export interface PlannedImpact {
+  /** Taksit başına tutar (taksitsizse toplam tutar). */
+  perInstallment: number;
+  /** Dönem içine düşen taksit sayısı (taksitsizse 1). */
+  installmentsInPeriod: number;
+  /** Tahmini haftalık hakka yansıyan tutar. */
+  inPeriod: number;
+}
+
+/**
+ * Planlanan bir harcamanın dönem bütçesine etkisi. Taksitsiz planın tamamı sayılır; taksitli planda
+ * (gerçekleşince oluşacak borç gibi) yalnızca dönem içine düşen taksitler. Tarihsiz taksitli plan tamamen sayılır.
+ */
+export function getPlannedImpact(p: Pick<PlannedExpense, 'amount' | 'targetDate' | 'installments'>, period: TrackingPeriod): PlannedImpact {
+  const n = p.installments ?? 0;
+  const first = n >= 2 ? plannedFirstInstallment(p) : null;
+  const firstDay = first ? parseISODate(first) : null;
+  if (firstDay === null) return { perInstallment: p.amount, installmentsInPeriod: 1, inPeriod: round2(p.amount) };
+  const perInstallment = round2(p.amount / n);
+  const count = occurrencesInWindow({ start: firstDay, frequency: 'monthly', maxCount: n, windowStart: period.startDay, windowEnd: period.endDay }).length;
+  return { perInstallment, installmentsInPeriod: count, inPeriod: round2(perInstallment * count) };
+}
+
 /** Bir aylık taksit planının ilk ödeme günü için varsayılan: alışverişten bir ay sonra (ay sonu kırpılır). */
 export function defaultFirstInstallment(purchaseDate: ISODate): ISODate | null {
   const day = parseISODate(purchaseDate);
@@ -533,7 +561,10 @@ export interface BudgetSummary {
    */
   leftThisWeek: number | null;
   projectedWeeklyAllowance: number | null;
+  /** Planlanan harcamaların toplam tutarı (taksitli planlar dönem dışı taksitleriyle birlikte). */
   plannedTotal: number;
+  /** Planlananların dönem içine düşen kısmı; tahmini haftalık hak bununla hesaplanır. */
+  plannedInPeriod: number;
   budgetUsagePercent: number;
   timeElapsedPercent: number;
   savings: SavingsProgress;
@@ -573,6 +604,7 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
   const totalSpent = getSpentInPeriod(data.expenses, period);
   const spentOutsidePeriod = round2(calculateTotal(data.expenses) - totalSpent);
   const plannedTotal = calculateTotal(data.planned);
+  const plannedInPeriod = calculateTotal(data.planned.map((p) => ({ amount: getPlannedImpact(p, period).inPeriod })));
   const remainingBudget = getRemainingBudget(variableBudget, totalSpent);
   const remainingDays = getRemainingDays(period, todayDay);
   const remainingWeeks = remainingDays / 7;
@@ -589,10 +621,10 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
   // distribute: kalan bütçe ÷ kalan hafta (bu haftanın harcamaları dahil, anlık değişir).
   // carry: bu haftanın hafta başı hakkı (plandaki hak + aktarılan − aşım payı). Aktif hafta yoksa distribute gibi.
   let weeklyAllowance = getWeeklyAllowance(remainingBudget, remainingWeeks);
-  let projectedWeeklyAllowance = getWeeklyAllowance(round2(remainingBudget - plannedTotal), remainingWeeks);
+  let projectedWeeklyAllowance = getWeeklyAllowance(round2(remainingBudget - plannedInPeriod), remainingWeeks);
   if (surplusMode === 'carry' && currentWeek && remainingDays > 0) {
     weeklyAllowance = currentWeek.allowance;
-    projectedWeeklyAllowance = currentWeek.allowance - (plannedTotal * currentWeek.days) / remainingDays;
+    projectedWeeklyAllowance = currentWeek.allowance - (plannedInPeriod * currentWeek.days) / remainingDays;
   }
 
   return {
@@ -621,6 +653,7 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
     leftThisWeek: currentWeek ? currentWeek.remaining : null,
     projectedWeeklyAllowance,
     plannedTotal,
+    plannedInPeriod,
     budgetUsagePercent: getBudgetUsagePercent(variableBudget, totalSpent),
     timeElapsedPercent: ((period.totalDays - remainingDays) / period.totalDays) * 100,
     savings: getSavingsProgress({ savingsTarget: settings.savingsTarget, elapsedWeeks, totalWeeks: totalWeeksExact, remainingBudget }),

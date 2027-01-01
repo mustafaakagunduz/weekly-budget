@@ -48,7 +48,7 @@ export async function loadBudget(userId: string): Promise<AppData> {
         [userId],
       ),
       sql.query(
-        `select id, name, amount::float8 as "amount", category, target_date::text as "targetDate", note,
+        `select id, name, amount::float8 as "amount", category, target_date::text as "targetDate", installments, note,
                 ${ts('created_at')} as "createdAt", ${ts('updated_at')} as "updatedAt"
            from planned_expenses where user_id = $1 order by created_at, id`,
         [userId],
@@ -152,10 +152,10 @@ export async function saveBudget(userId: string, raw: unknown): Promise<{ droppe
 
     sql.query('delete from planned_expenses where user_id = $1', [userId]),
     sql.query(
-      `insert into planned_expenses (user_id, id, name, amount, category, target_date, note, created_at, updated_at)
-       select $1, x.id, x.name, x.amount, x.category, x."targetDate", x.note, x."createdAt", x."updatedAt"
+      `insert into planned_expenses (user_id, id, name, amount, category, target_date, installments, note, created_at, updated_at)
+       select $1, x.id, x.name, x.amount, x.category, x."targetDate", x.installments, x.note, x."createdAt", x."updatedAt"
          from jsonb_to_recordset($2::jsonb) as x(id text, name text, amount numeric, category text, "targetDate" date,
-              note text, "createdAt" timestamptz, "updatedAt" timestamptz)`,
+              installments integer, note text, "createdAt" timestamptz, "updatedAt" timestamptz)`,
       [userId, JSON.stringify(iso(data.planned))],
     ),
   ]);

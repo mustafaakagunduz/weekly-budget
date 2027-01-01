@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AppData, Debt, Expense, FixedExpense } from '../types';
+import type { AppData, Debt, Expense, FixedExpense, PlannedExpense } from '../types';
 import {
   defaultFirstInstallment,
   findDuplicateDebts,
@@ -8,6 +8,7 @@ import {
   getDebtInPeriod,
   getExpectedIncome,
   getFixedExpenseInPeriod,
+  getPlannedImpact,
   getRemainingWeeks,
   getTrackingPeriod,
   getWeeklyAllowance,
@@ -21,6 +22,7 @@ import { formatMoney, formatPercent, parseAmount } from './format';
 import { FALLBACK_LANGUAGE, setActiveLanguage } from './locale';
 import { occurrencesInWindow } from './recurrence';
 import { createInitialData } from './defaults';
+import { sanitizePlanned } from './storage';
 
 const day = (iso: string) => parseISODate(iso) as number;
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -478,5 +480,42 @@ describe('taksitli alışveriş', () => {
     // 10 Şubat, 10 Mart, 10 Nisan ödendi; 10 Mayıs henüz gelmedi.
     expect(getInstallmentSpending([phone, loan], period, day('2026-05-01'))).toEqual([{ category: 'tech', amount: 6000 }]);
     expect(getInstallmentSpending([phone], period, day('2026-01-20'))).toEqual([]);
+  });
+});
+
+describe('taksitli planlanan harcama', () => {
+  const planned = (p: Partial<PlannedExpense>): PlannedExpense => ({ id: 'p', name: 'Tatil', amount: 12_000, category: 'travel', createdAt: NOW, updatedAt: NOW, ...p });
+  const period = getTrackingPeriod({ startDate: '2026-12-28', endDate: '2027-12-26' });
+
+  it('dönem içindeki taksitlerin tamamı sayılır', () => {
+    const i = getPlannedImpact(planned({ targetDate: '2027-02-10', installments: 3 }), period);
+    expect(i).toEqual({ perInstallment: 4000, installmentsInPeriod: 3, inPeriod: 12_000 });
+  });
+
+  it('dönem sonrasına taşan taksitler sayılmaz', () => {
+    // İlk taksit 2027-11-20, ikincisi 2027-12-20, üçüncüsü dönem sonrası (2028-01-20).
+    const i = getPlannedImpact(planned({ targetDate: '2027-10-20', installments: 3 }), period);
+    expect(i.installmentsInPeriod).toBe(2);
+    expect(i.inPeriod).toBe(8000);
+  });
+
+  it('taksitsiz plan ve tarihsiz taksitli plan tamamen sayılır', () => {
+    expect(getPlannedImpact(planned({}), period).inPeriod).toBe(12_000);
+    expect(getPlannedImpact(planned({ installments: 3 }), period).inPeriod).toBe(12_000);
+  });
+
+  it('tahmini haftalık hak yalnızca döneme düşen kısmı düşer; güncel hak değişmez', () => {
+    const base = summarizeBudget(plan(), '2026-12-28');
+    const s = summarizeBudget(plan({ planned: [planned({ targetDate: '2027-10-20', installments: 3 })] }), '2026-12-28');
+    expect(s.weeklyAllowance).toBeCloseTo(base.weeklyAllowance as number, 6);
+    expect(s.plannedTotal).toBe(12_000);
+    expect(s.plannedInPeriod).toBe(8000);
+    expect(s.projectedWeeklyAllowance).toBeCloseTo((base.remainingBudget - 8000) / 52, 6);
+  });
+
+  it('taksit sayısı doğrulanır', () => {
+    expect(sanitizePlanned(planned({ installments: 3 }))?.installments).toBe(3);
+    expect(sanitizePlanned(planned({ installments: 1 }))).not.toHaveProperty('installments');
+    expect(sanitizePlanned({ ...planned({}), installments: 2.5 })).not.toHaveProperty('installments');
   });
 });

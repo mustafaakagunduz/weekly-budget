@@ -167,7 +167,11 @@ export function sanitizePlanned(raw: unknown): PlannedExpense | null {
   if (!isRecord(raw)) return null;
   const base = sanitizeSpending(raw);
   if (!base) return null;
-  return { ...base, ...(isValidISODate(raw.targetDate) ? { targetDate: raw.targetDate } : {}) };
+  return {
+    ...base,
+    ...(isValidISODate(raw.targetDate) ? { targetDate: raw.targetDate } : {}),
+    ...(isIntInRange(raw.installments, 2, MAX_INSTALLMENTS) ? { installments: raw.installments } : {}),
+  };
 }
 
 export function sanitizeFixed(raw: unknown): FixedExpense | null {

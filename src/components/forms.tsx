@@ -110,13 +110,15 @@ export interface ExpenseFormProps {
   requireChoice?: boolean;
   /** Verilirse (ve yeni kayıtsa) "Taksitli" seçeneği çıkar; taksitli alışveriş borç olarak kaydedilir. */
   onSubmitInstallment?: (input: DebtInput) => void;
+  /** Verilirse, `initial` olsa da "Taksitli" seçeneği çıkar; 2+ ise taksitli ve bu taksit sayısıyla açılır. */
+  initialInstallments?: number;
 }
 
 export function ExpenseForm(props: ExpenseFormProps) {
   return props.open ? <ExpenseFormInner {...props} /> : null;
 }
 
-function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false, onSubmitInstallment }: ExpenseFormProps) {
+function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial, currency, today, periodStart, periodEnd, fixed = [], debts = [], maxDate, requireChoice = false, onSubmitInstallment, initialInstallments }: ExpenseFormProps) {
   const [name, setName] = useState(initial?.name ?? '');
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [date, setDate] = useState(initial?.date ?? (requireChoice ? '' : today));
@@ -124,9 +126,9 @@ function ExpenseFormInner({ open, onClose, onSubmit, title, submitLabel, initial
   const [category, setCategory] = useState<CategoryId | ''>(initial?.category ?? (requireChoice ? '' : 'daily'));
   const [note, setNote] = useState(initial?.note ?? '');
   const [submitted, setSubmitted] = useState(false);
-  const canInstall = !!onSubmitInstallment && !initial;
-  const [installment, setInstallment] = useState(false);
-  const [count, setCount] = useState('');
+  const canInstall = !!onSubmitInstallment && (!initial || initialInstallments !== undefined);
+  const [installment, setInstallment] = useState((initialInstallments ?? 0) >= 2);
+  const [count, setCount] = useState((initialInstallments ?? 0) >= 2 ? String(initialInstallments) : '');
   // Kullanıcı ilk taksit tarihini değiştirmedikçe alışveriş tarihinden bir ay sonrası önerilir.
   const [firstDate, setFirstDate] = useState('');
   const effectiveFirst = firstDate || (isValidISODate(date) ? (defaultFirstInstallment(date) ?? '') : '');
@@ -270,13 +272,26 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
   const { t } = useI18n();
   const [category, setCategory] = useState<CategoryId>(initial?.category ?? 'other');
   const [note, setNote] = useState(initial?.note ?? '');
+  const [installment, setInstallment] = useState((initial?.installments ?? 0) >= 2);
+  const [count, setCount] = useState(initial?.installments ? String(initial.installments) : '');
   const [submitted, setSubmitted] = useState(false);
-  const errors = { name: required(t, name), amount: amountError(t, amount), date: targetDate && !isValidISODate(targetDate) ? t('forms.invalidDate') : null };
+
+  const countN = Number(count);
+  const parsedTotal = parseAmount(amount);
+  const perInstallment = installment && parsedTotal !== null && Number.isInteger(countN) && countN >= 2 ? round2(parsedTotal / countN) : null;
+  const firstInstallment = installment && isValidISODate(targetDate) ? defaultFirstInstallment(targetDate) : null;
+
+  const errors = {
+    name: required(t, name),
+    amount: amountError(t, amount),
+    date: targetDate && !isValidISODate(targetDate) ? t('forms.invalidDate') : installment && !targetDate ? t('forms.plannedInstallmentDateRequired') : null,
+    count: !installment || (Number.isInteger(countN) && countN >= 2 && countN <= 1000) ? null : t('forms.installmentCountRange'),
+  };
 
   const submit = () => {
     setSubmitted(true);
-    if (errors.name || errors.amount || errors.date) return false;
-    onSubmit({ name, amount: parseAmount(amount) as number, targetDate: targetDate || undefined, category, note });
+    if (Object.values(errors).some(Boolean)) return false;
+    onSubmit({ name, amount: parseAmount(amount) as number, targetDate: targetDate || undefined, installments: installment ? countN : undefined, category, note });
     return true;
   };
 
@@ -286,11 +301,11 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
         <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('forms.plannedNamePlaceholder')} maxLength={200} invalid={submitted && !!errors.name} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('forms.estimatedAmount')} htmlFor="p-amount" error={submitted ? errors.amount : null}>
+        <Field label={installment ? t('forms.estimatedTotal') : t('forms.estimatedAmount')} htmlFor="p-amount" error={submitted ? errors.amount : null}>
           <AmountInput id="p-amount" value={amount} onChange={setAmount} currency={currency} invalid={submitted && !!errors.amount} />
         </Field>
-        <Field label={t('forms.plannedDateOptional')} htmlFor="p-date" error={submitted ? errors.date : null}>
-          <Input id="p-date" type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} />
+        <Field label={installment ? t('forms.plannedDate') : t('forms.plannedDateOptional')} htmlFor="p-date" error={submitted ? errors.date : null}>
+          <Input id="p-date" type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} invalid={submitted && !!errors.date} />
         </Field>
       </div>
       <Field label={t('forms.category')} htmlFor="p-cat">
@@ -302,6 +317,28 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
           ))}
         </Select>
       </Field>
+      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-300">
+        <input type="checkbox" checked={installment} onChange={(e) => setInstallment(e.target.checked)} className="h-4 w-4 accent-emerald-400" />
+        {t('forms.installmentToggle')}
+      </label>
+      {installment && (
+        <>
+          <Field label={t('forms.installmentCount')} htmlFor="p-count" error={submitted ? errors.count : null}>
+            <Input id="p-count" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} placeholder="3" invalid={submitted && !!errors.count} />
+          </Field>
+          {perInstallment !== null && (
+            <p className="-mt-2 text-xs text-zinc-500">
+              <T
+                k="forms.installmentPreview"
+                values={{ count: countN, amount: formatMoney(perInstallment, currency, { precision: 'auto' }) }}
+                components={{ hl: <span className="tabular-nums text-zinc-300" /> }}
+              />
+              {firstInstallment && ` · ${t('forms.plannedFirstInstallment', { date: formatISODate(firstInstallment) })}`}
+            </p>
+          )}
+          <Callout tone="info">{t('forms.plannedInstallmentInfo')}</Callout>
+        </>
+      )}
       <Field label={t('forms.noteOptional')} htmlFor="p-note">
         <Textarea id="p-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
       </Field>
