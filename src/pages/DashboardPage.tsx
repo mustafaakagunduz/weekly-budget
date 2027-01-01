@@ -27,6 +27,13 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
     .sort((a, b) => b.total - a.total);
   const maxCat = categoryRows[0]?.total ?? 0;
 
+  // Bu haftanın kullanım oranı ve kalan günü (bugün dahil); işaret, haftada geçen zamanı gösterir.
+  const todayDay = parseISODate(today) ?? 0;
+  const cw = s.currentWeek;
+  const weekUsagePercent = cw ? (cw.allowance > 0.005 ? (cw.spent / cw.allowance) * 100 : cw.spent > 0.005 ? 100 : 0) : 0;
+  const daysLeftInWeek = cw ? Math.max(0, cw.endDay - todayDay + 1) : 0;
+  const weekElapsedPercent = cw ? ((cw.days - daysLeftInWeek) / cw.days) * 100 : 0;
+
   const spendTone = s.budgetUsagePercent > 100 ? 'rose' : s.budgetUsagePercent > s.timeElapsedPercent + 10 ? 'amber' : 'emerald';
 
   return (
@@ -46,9 +53,42 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
         <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
         <div className="relative grid gap-6 p-5 sm:p-7 md:grid-cols-[1.3fr_1fr]">
           <div>
-            <p className="text-sm text-zinc-400">{t('common.currentWeeklyAllowance')}</p>
-            {s.weeklyAllowance === null ? (
+            {s.currentWeek && s.leftThisWeek !== null ? (
               <>
+                <p className="text-sm text-zinc-400">{t('dashboard.leftThisWeekTitle')}</p>
+                <p className="mt-2 flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                  <span className={cx('text-5xl font-semibold tracking-tight sm:text-6xl', s.leftThisWeek < 0 ? 'text-rose-300' : 'text-emerald-300')}>
+                    {money(s.leftThisWeek)}
+                  </span>
+                  <span className="text-2xl font-medium tracking-tight text-zinc-500 sm:text-3xl">
+                    / {money(s.currentWeek.allowance)}
+                  </span>
+                </p>
+                <p className="mt-3 text-sm text-zinc-400 tabular-nums">
+                  {t('dashboard.weekStartSpent', { allowance: money(s.currentWeek.allowance), spent: money(s.currentWeek.spent) })}
+                </p>
+                {s.surplusMode === 'carry' ? (
+                  <p className="mt-1 text-xs text-zinc-500 tabular-nums">
+                    {t('dashboard.carryBase', { amount: money(s.currentWeek.base) })}
+                    {s.currentWeek.carriedIn > 0.005 && t('dashboard.carryIn', { amount: money(s.currentWeek.carriedIn) })}
+                    {s.currentWeek.overrunShare > 0.005 && t('dashboard.carryOverrun', { amount: money(s.currentWeek.overrunShare) })}
+                  </p>
+                ) : (
+                  s.weeklyAllowance !== null && (
+                    <p className="mt-1 text-xs text-zinc-500 tabular-nums">
+                      {t('dashboard.distributeFormula', {
+                        amount: money(s.weeklyAllowance),
+                        remaining: money(s.remainingBudget),
+                        weeks: formatWeeks(s.remainingWeeks),
+                        count: weeksCount(s.remainingWeeks),
+                      })}
+                    </p>
+                  )
+                )}
+              </>
+            ) : s.weeklyAllowance === null ? (
+              <>
+                <p className="text-sm text-zinc-400">{t('common.currentWeeklyAllowance')}</p>
                 <p className="mt-2 text-3xl font-semibold tracking-tight text-zinc-100">{t('dashboard.periodEnded')}</p>
                 <p className="mt-2 text-sm text-zinc-500">
                   <T
@@ -60,20 +100,10 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
               </>
             ) : (
               <>
+                <p className="text-sm text-zinc-400">{t('common.currentWeeklyAllowance')}</p>
                 <p className={cx('mt-2 text-5xl font-semibold tracking-tight tabular-nums sm:text-6xl', s.weeklyAllowance < 0 ? 'text-rose-300' : 'text-emerald-300')}>
                   {money(s.weeklyAllowance)}
                 </p>
-                {s.surplusMode === 'carry' && s.currentWeek ? (
-                  <p className="mt-3 text-sm text-zinc-500 tabular-nums">
-                    {t('dashboard.carryBase', { amount: money(s.currentWeek.base) })}
-                    {s.currentWeek.carriedIn > 0.005 && t('dashboard.carryIn', { amount: money(s.currentWeek.carriedIn) })}
-                    {s.currentWeek.overrunShare > 0.005 && t('dashboard.carryOverrun', { amount: money(s.currentWeek.overrunShare) })}
-                  </p>
-                ) : (
-                  <p className="mt-3 text-sm text-zinc-500 tabular-nums">
-                    {t('dashboard.distributeFormula', { remaining: money(s.remainingBudget), weeks: formatWeeks(s.remainingWeeks), count: weeksCount(s.remainingWeeks) })}
-                  </p>
-                )}
                 {s.phase === 'not-started' && <p className="mt-2 text-xs text-sky-300/80">{t('dashboard.startsOn', { date: formatISODate(toISODate(s.period.startDay)) })}</p>}
               </>
             )}
@@ -93,13 +123,16 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
                   </span>
                   <span>{formatRange(s.currentWeek.startDay, s.currentWeek.endDay)}</span>
                 </div>
-                <MiniRow label={t('dashboard.weekStartAllowance')} value={money(s.currentWeek.allowance)} />
-                <MiniRow label={t('dashboard.spentThisWeek')} value={money(s.currentWeek.spent)} />
-                <MiniRow
-                  label={t('dashboard.leftThisWeek')}
-                  value={money(s.currentWeek.remaining)}
-                  tone={s.currentWeek.remaining < 0 ? 'rose' : 'emerald'}
+                <ProgressBar
+                  value={weekUsagePercent}
+                  tone={s.currentWeek.remaining < 0 ? 'rose' : weekUsagePercent > weekElapsedPercent + 10 ? 'amber' : 'emerald'}
+                  marker={weekElapsedPercent}
+                  label={t('dashboard.weekUsage', { percent: formatPercent(weekUsagePercent) })}
                 />
+                <div className="flex items-center justify-between text-xs text-zinc-500 tabular-nums">
+                  <span>{t('dashboard.weekUsage', { percent: formatPercent(weekUsagePercent) })}</span>
+                  <span>{t('dashboard.daysLeftInWeek', { count: daysLeftInWeek })}</span>
+                </div>
               </>
             ) : (
               <p className="text-sm text-zinc-500">{t('dashboard.noActiveWeek')}</p>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AppData, DebtInput, ExpenseInput, FixedInput, ISODate, PlannedInput, Settings } from '../types';
 import { summarizeBudget } from '../lib/budget';
@@ -8,7 +8,11 @@ import { round2 } from '../lib/format';
 import { createId } from '../lib/id';
 import type { ResetScope, ResetSnapshot } from '../lib/reset';
 import { applyReset, clearResetSnapshot, loadResetSnapshot, saveResetSnapshot } from '../lib/reset';
-import { STORAGE_KEY, getBrowserStorage, loadData, migrate, sanitizeData, saveData } from '../lib/storage';
+import { getBrowserStorage, migrate, sanitizeData } from '../lib/storage';
+import type { Session } from '../lib/api';
+import { ApiError, fetchBudget, saveBudget } from '../lib/api';
+import type { SyncStatus } from '../lib/sync';
+import { createSyncer } from '../lib/sync';
 import type { Message } from '../lib/messages';
 import { msg } from '../lib/messages';
 
@@ -24,7 +28,11 @@ interface BudgetStore {
   data: AppData;
   summary: BudgetSummary;
   today: ISODate;
-  persistent: boolean;
+  /** Oturumdaki kullanıcı adı. */
+  username: string;
+  /** Sunucuya kaydetme durumu. */
+  syncStatus: SyncStatus;
+  signOut(): void;
   notice: Notice | null;
   setNotice(n: Notice | null): void;
 
@@ -104,45 +112,75 @@ function useToday(): ISODate {
   return override ?? today;
 }
 
-export function BudgetProvider({ children }: { children: ReactNode }) {
+export function BudgetProvider({
+  session,
+  initialData,
+  initialNotice = null,
+  onSignOut,
+  children,
+}: {
+  session: Session;
+  initialData: AppData;
+  initialNotice?: Notice | null;
+  onSignOut(): void;
+  children: ReactNode;
+}) {
   const today = useToday();
-  const [{ storage, persistent }] = useState(getBrowserStorage);
-  const [initial] = useState(() => loadData(storage));
-  const [data, setData] = useState<AppData>(initial.data);
+  // Tarayıcı depolaması yalnızca cihaza özel "sıfırlamayı geri al" anlık görüntüsü için kullanılır.
+  const [{ storage }] = useState(getBrowserStorage);
+  const [data, setData] = useState<AppData>(initialData);
   const dataRef = useRef(data);
   dataRef.current = data;
   const [lastReset, setLastReset] = useState<ResetSnapshot | null>(() => loadResetSnapshot(storage));
   const lastResetRef = useRef(lastReset);
   lastResetRef.current = lastReset;
-  const [notice, setNotice] = useState<Notice | null>(() => {
-    if (!persistent) return { tone: 'warning', messages: [msg('notices.storageUnavailable')] };
-    if (initial.messages?.length) return { tone: initial.status === 'corrupted' ? 'error' : 'warning', messages: initial.messages };
-    return null;
-  });
+  const [notice, setNotice] = useState<Notice | null>(initialNotice);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('saved');
+  const onSignOutRef = useRef(onSignOut);
+  onSignOutRef.current = onSignOut;
 
-  // Her değişiklik kaydedilir. İlk açılışta başlangıç yapılandırması da hemen yazılır; böylece bir daha
-  // "ilk açılış" sayılmaz ve varsayılanlar mevcut verinin üzerine asla tekrar uygulanmaz.
-  const skipNextSave = useRef(false);
-  useEffect(() => {
-    if (skipNextSave.current) {
-      skipNextSave.current = false;
-      return;
-    }
-    const res = saveData(storage, data);
-    if (!res.ok) setNotice({ tone: 'error', messages: [res.error] });
-  }, [data, storage]);
+  const [syncer] = useState(() =>
+    createSyncer<AppData>({
+      save: (d, opts) => saveBudget(session.token, d, opts),
+      onStatus: setSyncStatus,
+      onUnauthorized: () => onSignOutRef.current(),
+      isUnauthorized: (e) => e instanceof ApiError && e.status === 401,
+    }),
+  );
+  useEffect(() => () => syncer.dispose(), [syncer]);
 
-  // Başka sekmede yapılan değişiklikleri yansıt.
+  // Her değişiklik sunucuya kaydedilir (ilk yüklenen veri ve sunucudan gelen tazelemeler hariç).
+  const lastRemote = useRef<AppData | null>(initialData);
   useEffect(() => {
-    if (!persistent) return;
-    const onStorage = (ev: StorageEvent) => {
-      if (ev.key !== STORAGE_KEY || ev.newValue === null) return;
-      skipNextSave.current = true;
-      setData(loadData(storage).data);
+    if (data === lastRemote.current) return;
+    syncer.schedule(data);
+  }, [data, syncer]);
+
+  // Sayfa kapanırken bekleyen kaydı gönder; sekmeye dönülünce (başka cihazdaki değişiklikler için) tazele.
+  useEffect(() => {
+    const onHide = () => syncer.flushOnExit();
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible' || !syncer.idle()) return;
+      try {
+        const remote = await fetchBudget(session.token);
+        if (!syncer.idle() || JSON.stringify(remote) === JSON.stringify(dataRef.current)) return;
+        lastRemote.current = remote;
+        setData(remote);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) onSignOutRef.current();
+      }
     };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [persistent, storage]);
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [session.token, syncer]);
+
+  const signOut = useCallback(() => {
+    void syncer.flush().finally(() => onSignOutRef.current());
+  }, [syncer]);
 
   const actions = useMemo(() => {
     const stamp = () => new Date().toISOString();
@@ -223,8 +261,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const summary = useMemo(() => summarizeBudget(data, today), [data, today]);
 
   const value = useMemo<BudgetStore>(
-    () => ({ data, summary, today, persistent, notice, setNotice, lastReset, ...actions }),
-    [data, summary, today, persistent, notice, lastReset, actions],
+    () => ({ data, summary, today, username: session.username, syncStatus, signOut, notice, setNotice, lastReset, ...actions }),
+    [data, summary, today, session.username, syncStatus, signOut, notice, lastReset, actions],
   );
 
   return <BudgetContext.Provider value={value}>{children}</BudgetContext.Provider>;

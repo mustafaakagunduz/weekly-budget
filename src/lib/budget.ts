@@ -12,7 +12,10 @@
  * − Gerçekleşen değişken harcamalar (yalnızca dönem içi)
  * = Kalan harcama bütçesi
  * ÷ Kalan hafta (bu hafta dahil)
- * = Güncel haftalık harcama hakkı
+ * = Güncel haftalık harcama hakkı (genel ortalama)
+ *
+ * Ana sayfada öne çıkan "bu hafta kalan" değeri ise hafta başı hakkı − bu hafta harcanandır (leftThisWeek);
+ * bu haftanın harcaması böylece tüm haftalara yayılmış gibi değil, bu haftanın hakkından düşülmüş görünür.
  *
  * "Artanı sonraki haftaya aktar" (carry) modunda güncel hak, bu haftanın hafta başı hakkıdır:
  * plandaki hak + geçen haftanın artanı − önceki aşımlardan bu haftaya düşen pay (bkz. getWeeklyBreakdown).
@@ -502,7 +505,13 @@ export interface BudgetSummary {
   remainingWeeks: number;
   elapsedWeeks: number;
   totalWeeksExact: number;
+  /** Kalan bütçenin kalan haftalara ortalaması (distribute) ya da bu haftanın hafta başı hakkı (carry). */
   weeklyAllowance: number | null;
+  /**
+   * Bu hafta kalan hak: hafta başı hakkı − bu hafta harcanan. Harcama yapıldıkça birebir düşer.
+   * Aktif hafta yoksa (dönem başlamadı / bitti) null.
+   */
+  leftThisWeek: number | null;
   projectedWeeklyAllowance: number | null;
   plannedTotal: number;
   budgetUsagePercent: number;
@@ -589,6 +598,7 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
     elapsedWeeks,
     totalWeeksExact,
     weeklyAllowance,
+    leftThisWeek: currentWeek ? currentWeek.remaining : null,
     projectedWeeklyAllowance,
     plannedTotal,
     budgetUsagePercent: getBudgetUsagePercent(variableBudget, totalSpent),

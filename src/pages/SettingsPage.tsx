@@ -15,7 +15,7 @@ import { LanguageSelect } from '../components/LanguageSelect';
 import { translateMessage, useI18n } from '../i18n/react';
 
 export function SettingsPage({ onOpenWizard }: { onOpenWizard: () => void }) {
-  const { data, summary, persistent, updateSettings, reset, undoReset, lastReset, importData, setNotice } = useBudget();
+  const { data, summary, updateSettings, reset, undoReset, lastReset, importData, setNotice } = useBudget();
   const [confirm, setConfirm] = useState<ResetScope | null>(null);
   const [pendingImport, setPendingImport] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -112,7 +112,7 @@ export function SettingsPage({ onOpenWizard }: { onOpenWizard: () => void }) {
         </Card>
 
         <Card>
-          <CardHeader title={t('settings.dataTitle')} subtitle={persistent ? t('settings.dataPersistent') : t('settings.dataNotPersistent')} />
+          <CardHeader title={t('settings.dataTitle')} subtitle={t('settings.dataPersistent')} />
           <div className="flex flex-wrap gap-2 p-5">
             <Button onClick={exportJson}>
               <Download size={15} /> {t('settings.downloadBackup')}

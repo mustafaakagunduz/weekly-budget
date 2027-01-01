@@ -328,6 +328,31 @@ describe('karma mod: artan sonraki haftaya, aşım kalan haftalara', () => {
   });
 });
 
+describe('bu hafta kalan hak', () => {
+  // 52 haftalık dönem, haftalık plan 6.500; bu hafta 1.000 harcanıyor.
+  const settings = { startDate: '2026-12-28', endDate: '2027-12-26', savingsTarget: 600_000 - 6500 * 52 } as const;
+
+  it('distribute: harcama bu haftanın hakkından birebir düşer, genel ortalama ayrıca yayılır', () => {
+    const s = summarizeBudget(plan({ expenses: [exp(1000, '2026-12-29')] }, { ...settings, surplusMode: 'distribute' }), '2026-12-30');
+    expect(s.currentWeek?.allowance).toBeCloseTo(6500, 6);
+    expect(s.leftThisWeek).toBeCloseTo(5500, 6);
+    expect(s.weeklyAllowance).toBeCloseTo((6500 * 52 - 1000) / 52, 6); // genel hesap değişmedi
+  });
+
+  it('carry: hafta başı hakkı sabit kalır, kalan hak harcamayla düşer', () => {
+    const s = summarizeBudget(plan({ expenses: [exp(1000, '2026-12-29')] }, { ...settings, surplusMode: 'carry' }), '2026-12-30');
+    expect(s.weeklyAllowance).toBeCloseTo(6500, 6);
+    expect(s.leftThisWeek).toBeCloseTo(5500, 6);
+  });
+
+  it('aşımda eksiye düşer; aktif hafta yoksa null', () => {
+    const over = summarizeBudget(plan({ expenses: [exp(7000, '2026-12-29')] }, settings), '2026-12-30');
+    expect(over.leftThisWeek).toBeCloseTo(-500, 6);
+    expect(summarizeBudget(plan({}, settings), '2026-12-01').leftThisWeek).toBeNull();
+    expect(summarizeBudget(plan({}, settings), '2028-01-10').leftThisWeek).toBeNull();
+  });
+});
+
 describe('plana göre fark', () => {
   const p = getTrackingPeriod({ startDate: '2026-12-28', endDate: '2027-01-24' });
   it('biten haftalarda plandaki hak − harcanan birikir; mod fark etmez', () => {

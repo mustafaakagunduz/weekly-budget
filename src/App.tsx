@@ -1,7 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { CalendarCheck, CalendarRange, Landmark, LayoutDashboard, Menu, PiggyBank, Receipt, Settings as SettingsIcon, X } from 'lucide-react';
+import { CalendarCheck, CalendarRange, CircleUserRound, Landmark, LayoutDashboard, Loader2, LogOut, Menu, PiggyBank, Receipt, Settings as SettingsIcon, X } from 'lucide-react';
+import type { AppData } from './types';
 import { BudgetProvider, useBudget } from './state/BudgetContext';
+import type { Notice } from './state/BudgetContext';
+import { AuthPage } from './pages/AuthPage';
+import type { Session } from './lib/api';
+import { ApiError, fetchBudget, loadSession, logout, saveBudget, storeSession } from './lib/api';
+import { BACKUP_PREFIX, STORAGE_KEY, getBrowserStorage, isUnconfigured, loadData } from './lib/storage';
+import { clearResetSnapshot } from './lib/reset';
+import { msg } from './lib/messages';
 import { SetupWizard } from './components/SetupWizard';
 import { FloatingCalculator } from './components/FloatingCalculator';
 import { DashboardPage } from './pages/DashboardPage';
@@ -12,7 +20,7 @@ import { PlanPage } from './pages/PlanPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { formatMoney, formatWeeks, weeksCount } from './lib/format';
 import { translateMessage, useI18n } from './i18n/react';
-import { IconButton, cx } from './components/ui';
+import { Button, IconButton, cx } from './components/ui';
 
 export type Route = 'dashboard' | 'expenses' | 'planned' | 'weekly' | 'plan' | 'settings';
 
@@ -47,7 +55,8 @@ function useHashRoute(): [Route, (r: Route) => void] {
 
 /** Kenar çubuğu içeriği: masaüstünde sabit, mobilde çekmece içinde kullanılır. */
 function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: Route) => void }) {
-  const { data, summary } = useBudget();
+  const { data, summary, username, syncStatus, signOut } = useBudget();
+  const headline = summary.leftThisWeek ?? summary.weeklyAllowance;
   const { t } = useI18n();
   return (
     <>
@@ -75,11 +84,26 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: R
         ))}
       </nav>
       <div className="mt-auto rounded-2xl border border-white/[0.06] bg-black/20 p-4">
-        <p className="text-xs text-zinc-500">{t('app.weeklyAllowance')}</p>
-        <p className={cx('mt-1 text-xl font-semibold tabular-nums', (summary.weeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
-          {summary.weeklyAllowance === null ? '—' : formatMoney(summary.weeklyAllowance, data.settings.currency)}
+        <p className="text-xs text-zinc-500">{t(summary.leftThisWeek !== null ? 'app.leftThisWeek' : 'app.weeklyAllowance')}</p>
+        <p className={cx('mt-1 text-xl font-semibold tabular-nums', (headline ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
+          {headline === null ? '—' : formatMoney(headline, data.settings.currency)}
         </p>
         <p className="mt-0.5 text-[11px] text-zinc-600">{t('app.weeksLeft', { weeks: formatWeeks(summary.remainingWeeks), count: weeksCount(summary.remainingWeeks) })}</p>
+      </div>
+      <div className="mt-3 flex items-center gap-2.5 px-2">
+        <CircleUserRound size={18} className="shrink-0 text-zinc-500" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm text-zinc-200" title={`${t('auth.signedInAs')}: ${username}`}>
+            {username}
+          </p>
+          <p role="status" className={cx('flex items-center gap-1.5 text-[11px]', syncStatus === 'error' ? 'text-amber-300' : 'text-zinc-600')}>
+            <span className={cx('h-1.5 w-1.5 rounded-full', syncStatus === 'saved' ? 'bg-emerald-500/70' : syncStatus === 'saving' ? 'animate-pulse bg-zinc-400' : 'bg-amber-400')} />
+            {t(`sync.${syncStatus}`)}
+          </p>
+        </div>
+        <IconButton label={t('auth.signOut')} onClick={signOut}>
+          <LogOut size={16} />
+        </IconButton>
       </div>
     </>
   );
@@ -87,6 +111,7 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: (r: R
 
 function Shell() {
   const { data, summary, today, notice, setNotice, completeSetup } = useBudget();
+  const headline = summary.leftThisWeek ?? summary.weeklyAllowance;
   const { t } = useI18n();
   const [route, navigate] = useHashRoute();
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -187,9 +212,9 @@ function Shell() {
           <span className="text-sm font-semibold text-zinc-50">{t('app.name')}</span>
         </div>
         <div className="text-right">
-          <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('app.weeklyAllowance')}</p>
-          <p className={cx('text-sm font-semibold tabular-nums', (summary.weeklyAllowance ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
-            {summary.weeklyAllowance === null ? '—' : formatMoney(summary.weeklyAllowance, data.settings.currency)}
+          <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t(summary.leftThisWeek !== null ? 'app.leftThisWeek' : 'app.weeklyAllowance')}</p>
+          <p className={cx('text-sm font-semibold tabular-nums', (headline ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300')}>
+            {headline === null ? '—' : formatMoney(headline, data.settings.currency)}
           </p>
         </div>
       </header>
@@ -233,10 +258,125 @@ function Shell() {
   );
 }
 
-export default function App() {
+/** Bu cihazda hesaplardan önce (yalnızca tarayıcıda) kaydedilmiş veri; yoksa null. */
+function readLegacyData(): AppData | null {
+  const { storage, persistent } = getBrowserStorage();
+  if (!persistent) return null;
+  const { data } = loadData(storage);
+  return isUnconfigured(data) ? null : data;
+}
+
+/** Eski yerel veriyi hesaba aktardıktan sonra yedek anahtara taşır (bir daha aktarılmaz). */
+function retireLegacyData(): void {
+  const { storage } = getBrowserStorage();
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (raw !== null) storage.setItem(`${BACKUP_PREFIX}before-account`, raw);
+    storage.removeItem(STORAGE_KEY);
+  } catch {
+    // yok say
+  }
+}
+
+type LoadState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: AppData };
+
+/** Oturum açıkken kullanıcının verisini sunucudan yükler, ardından uygulamayı gösterir. */
+function BudgetLoader({ session, initialNotice, onSignOut }: { session: Session; initialNotice: Notice | null; onSignOut(expired: boolean): void }) {
+  const { t } = useI18n();
+  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ status: 'loading' });
+    fetchBudget(session.token).then(
+      (data) => !cancelled && setState({ status: 'ready', data }),
+      (e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 401) onSignOut(true);
+        else setState({ status: 'error' });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [session.token, attempt, onSignOut]);
+
+  if (state.status !== 'ready') {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas px-4 text-center">
+        {state.status === 'loading' ? (
+          <>
+            <Loader2 size={22} className="animate-spin text-emerald-400" />
+            <p className="text-sm text-zinc-400">{t('auth.loading')}</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-zinc-300">{t('auth.loadFailed')}</p>
+            <div className="flex gap-2">
+              <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>
+                {t('auth.retry')}
+              </Button>
+              <Button variant="ghost" onClick={() => onSignOut(false)}>
+                {t('auth.signOut')}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <BudgetProvider>
+    <BudgetProvider session={session} initialData={state.data} initialNotice={initialNotice} onSignOut={() => onSignOut(false)}>
       <Shell />
     </BudgetProvider>
   );
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(loadSession);
+  const [expired, setExpired] = useState(false);
+  const [welcomeNotice, setWelcomeNotice] = useState<Notice | null>(null);
+
+  const signOut = useCallback((sessionExpired: boolean) => {
+    setSession((current) => {
+      if (current && !sessionExpired) void logout(current.token);
+      return null;
+    });
+    storeSession(null);
+    // "Sıfırlamayı geri al" anlık görüntüsü cihaza özeldir; başka hesaba sızmasın.
+    clearResetSnapshot(getBrowserStorage().storage);
+    setExpired(sessionExpired);
+    setWelcomeNotice(null);
+  }, []);
+
+  if (!session) {
+    return (
+      <AuthPage
+        initialError={expired ? 'unauthorized' : undefined}
+        onAuthenticated={async (s, isNew) => {
+          let notice: Notice | null = null;
+          // Yeni hesap: bu cihazda hesaplardan önce girilmiş veri varsa hesaba taşı.
+          const legacy = isNew ? readLegacyData() : null;
+          if (legacy) {
+            try {
+              await saveBudget(s.token, legacy);
+              retireLegacyData();
+              notice = { tone: 'info', messages: [msg('auth.legacyImported')] };
+            } catch {
+              // Aktarılamadıysa yerel veri yerinde kalır; hesap yine de açılır.
+            }
+          }
+          clearResetSnapshot(getBrowserStorage().storage);
+          storeSession(s);
+          setExpired(false);
+          setWelcomeNotice(notice);
+          setSession(s);
+        }}
+      />
+    );
+  }
+
+  return <BudgetLoader key={session.token} session={session} initialNotice={welcomeNotice} onSignOut={signOut} />;
 }
