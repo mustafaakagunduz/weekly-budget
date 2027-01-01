@@ -23,13 +23,13 @@ import type {
   PlannedExpense,
   Settings,
 } from '../types';
-import { isCategoryId } from './categories';
-import { isValidISODate, mondayOf, parseISODate, toISODate } from './dates';
-import { createInitialData, createInitialSettings } from './defaults';
-import { DEBT_KINDS, FIXED_KINDS, FREQUENCIES, PAY_FREQUENCIES, SURPLUS_MODES, isOneOf } from './finance-labels';
+import { isCategoryId } from './categories.js';
+import { isValidISODate, mondayOf, parseISODate, toISODate } from './dates.js';
+import { createInitialData, createInitialSettings } from './defaults.js';
+import { DEBT_KINDS, FIXED_KINDS, FREQUENCIES, PAY_FREQUENCIES, SURPLUS_MODES, isOneOf } from './finance-labels.js';
 import type { Message } from './messages';
-import { msg } from './messages';
-import { CURRENCIES, round2 } from './format';
+import { msg } from './messages.js';
+import { CURRENCIES, round2 } from './format.js';
 
 export const STORAGE_KEY = 'kisisel-butce:data';
 export const BACKUP_PREFIX = 'kisisel-butce:backup:';

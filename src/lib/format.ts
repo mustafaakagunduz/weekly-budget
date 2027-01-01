@@ -1,5 +1,5 @@
 import type { CurrencyCode } from '../types';
-import { getActiveLanguage, getIntlLocale } from './locale';
+import { getActiveLanguage, getIntlLocale } from './locale.js';
 import type { AppLanguage } from './locale';
 
 /** Para birimi sembolleri. Görünen ad çeviri dosyalarında: currencies.<kod> */

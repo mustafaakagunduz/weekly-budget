@@ -2,9 +2,9 @@
  * GET /api/budget (Bearer)              → { data: AppData }
  * PUT /api/budget (Bearer) { data }     → { ok, droppedItems }
  */
-import { requireUser } from '../server/auth';
-import { loadBudget, saveBudget } from '../server/budget';
-import { ApiError, handle, json, readJson } from '../server/http';
+import { requireUser } from '../server/auth.js';
+import { loadBudget, saveBudget } from '../server/budget.js';
+import { ApiError, handle, json, readJson } from '../server/http.js';
 
 export default {
   fetch: handle(async (request) => {

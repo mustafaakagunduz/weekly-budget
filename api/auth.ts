@@ -3,8 +3,8 @@
  * GET    /api/auth  (Bearer)                                      → { user }
  * DELETE /api/auth  (Bearer)                                      → { ok }  (çıkış)
  */
-import { login, logout, register, requireUser } from '../server/auth';
-import { ApiError, handle, json, readJson } from '../server/http';
+import { login, logout, register, requireUser } from '../server/auth.js';
+import { ApiError, handle, json, readJson } from '../server/http.js';
 
 export default {
   fetch: handle(async (request) => {

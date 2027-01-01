@@ -1,5 +1,5 @@
 import type { ISODate } from '../types';
-import { getIntlLocale } from './locale';
+import { getIntlLocale } from './locale.js';
 
 /**
  * Tüm tarih hesapları "gün numarası" (1970-01-01'den bu yana geçen gün, UTC) üzerinden yapılır.

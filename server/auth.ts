@@ -6,8 +6,8 @@
  * Not: şifre olmadığından kullanıcı adını bilen herkes o hesaba girebilir (bilinçli tercih).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { db } from './db';
-import { ApiError } from './http';
+import { db } from './db.js';
+import { ApiError } from './http.js';
 
 export const USERNAME_PATTERN = /^[a-z0-9_.-]{3,30}$/;
 

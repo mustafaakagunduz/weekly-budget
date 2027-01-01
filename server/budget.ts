@@ -5,9 +5,9 @@
  * temizler ve tek bir işlemde (transaction) kullanıcının satırlarını yeniler.
  */
 import type { AppData } from '../src/types';
-import { createInitialData } from '../src/lib/defaults';
-import { sanitizeData } from '../src/lib/storage';
-import { db } from './db';
+import { createInitialData } from '../src/lib/defaults.js';
+import { sanitizeData } from '../src/lib/storage.js';
+import { db } from './db.js';
 
 /** timestamptz → "2025-01-31T09:15:00.000Z" */
 const ts = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
