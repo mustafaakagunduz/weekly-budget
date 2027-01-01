@@ -45,7 +45,7 @@ export function SetupWizard({ initial, today, onComplete, onCancel }: { initial:
     return (
       <Shell>
         <div className="mx-auto max-w-xl py-10 text-center sm:py-20">
-          <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-300">
+          <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center text-emerald-300">
             <Wallet size={26} />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-50 sm:text-3xl">{t('wizard.welcomeTitle')}</h1>

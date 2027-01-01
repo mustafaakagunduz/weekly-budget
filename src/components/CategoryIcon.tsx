@@ -30,7 +30,7 @@ export function CategoryIcon({ category, size = 'md' }: { category: CategoryId; 
   const Icon = ICONS[category];
   const meta = getCategory(category);
   return (
-    <span className={cx('inline-flex shrink-0 items-center justify-center rounded-xl', meta.tone, size === 'sm' ? 'h-8 w-8' : 'h-10 w-10')}>
+    <span className={cx('inline-flex shrink-0 items-center justify-center', meta.tone, size === 'sm' ? 'h-8 w-8' : 'h-10 w-10')}>
       <Icon size={size === 'sm' ? 15 : 18} strokeWidth={1.8} />
     </span>
   );

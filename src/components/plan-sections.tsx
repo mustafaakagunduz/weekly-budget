@@ -204,7 +204,7 @@ export function FixedSection({ items, period, currency, onAdd, onUpdate, onDelet
             const tot = totals[i];
             return (
               <li key={f.id} className="flex items-center gap-3 px-4 py-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-400/10 text-sky-300">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center text-sky-300">
                   <Home size={16} />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -301,7 +301,7 @@ export function DebtSection({ items, period, currency, today, onAdd, onUpdate, o
             return (
               <li key={d.id} className="px-4 py-3">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/10 text-amber-300">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center text-amber-300">
                     <CreditCard size={16} />
                   </span>
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setExpanded(isOpen ? null : d.id)} aria-expanded={isOpen}>
