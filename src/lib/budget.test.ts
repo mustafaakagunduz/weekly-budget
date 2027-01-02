@@ -14,6 +14,7 @@ import {
   getWeeklyAllowance,
   getWeeklyBreakdown,
   planForWeeklyTarget,
+  previewPlannedAllowance,
   summarizeBudget,
 } from './budget';
 import { dayOfWeek, parseISODate, toISODate } from './dates';
@@ -511,6 +512,29 @@ describe('taksitli planlanan harcama', () => {
     expect(s.plannedTotal).toBe(12_000);
     expect(s.plannedInPeriod).toBe(8000);
     expect(s.projectedWeeklyAllowance).toBeCloseTo((base.remainingBudget - 8000) / 52, 6);
+  });
+
+  it('form önizlemesi: yeni plan diğer planların üstüne düşülür, düzenlenen plan iki kez sayılmaz', () => {
+    const other = planned({ id: 'o', amount: 5200 });
+    const data = plan({ planned: [other] });
+    const base = summarizeBudget(data, '2026-12-28');
+    const add = previewPlannedAllowance(data, '2026-12-28', { amount: 10_400 });
+    expect(add?.before).toBeCloseTo(base.projectedWeeklyAllowance as number, 2);
+    expect(add?.reduction).toBeCloseTo(200, 2);
+    expect(add?.after).toBeCloseTo((base.projectedWeeklyAllowance as number) - 200, 2);
+    const edit = previewPlannedAllowance(data, '2026-12-28', { amount: 10_400 }, 'o');
+    expect(edit?.reduction).toBeCloseTo(200, 2);
+    expect(edit?.before).toBeCloseTo(base.weeklyAllowance as number, 2);
+  });
+
+  it('genel haftalık hak kısa ilk haftadan ve dağıtım biçiminden etkilenmez', () => {
+    // Dönem Cuma başlıyor: ilk hafta 3 gün.
+    for (const surplusMode of ['distribute', 'carry'] as const) {
+      const s = summarizeBudget(plan({}, { startDate: '2027-01-01', endDate: '2027-12-31', surplusMode }), '2027-01-02');
+      expect(s.currentWeek?.days).toBe(3);
+      expect(s.fullWeekAllowance).toBeCloseTo((s.remainingBudget * 7) / s.remainingDays, 6);
+      expect(s.currentWeek?.allowance).toBeCloseTo(((s.fullWeekAllowance as number) * 3) / 7, 2);
+    }
   });
 
   it('taksit sayısı doğrulanır', () => {

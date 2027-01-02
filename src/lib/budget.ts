@@ -561,6 +561,13 @@ export interface BudgetSummary {
    */
   leftThisWeek: number | null;
   projectedWeeklyAllowance: number | null;
+  /**
+   * Genel haftalık hak: kalan bütçe ÷ kalan hafta, 7 günlük tam hafta karşılığı. Dağıtım biçiminden ve
+   * kısa (dönem başı/sonu) haftalardan etkilenmez; bu haftanın hakkı gün sayısına göre bunun orantılısıdır.
+   */
+  fullWeekAllowance: number | null;
+  /** Planlananlar dahil genel haftalık hak. */
+  projectedFullWeekAllowance: number | null;
   /** Planlanan harcamaların toplam tutarı (taksitli planlar dönem dışı taksitleriyle birlikte). */
   plannedTotal: number;
   /** Planlananların dönem içine düşen kısmı; tahmini haftalık hak bununla hesaplanır. */
@@ -620,8 +627,10 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
 
   // distribute: kalan bütçe ÷ kalan hafta (bu haftanın harcamaları dahil, anlık değişir).
   // carry: bu haftanın hafta başı hakkı (plandaki hak + aktarılan − aşım payı). Aktif hafta yoksa distribute gibi.
-  let weeklyAllowance = getWeeklyAllowance(remainingBudget, remainingWeeks);
-  let projectedWeeklyAllowance = getWeeklyAllowance(round2(remainingBudget - plannedInPeriod), remainingWeeks);
+  const fullWeekAllowance = getWeeklyAllowance(remainingBudget, remainingWeeks);
+  const projectedFullWeekAllowance = getWeeklyAllowance(round2(remainingBudget - plannedInPeriod), remainingWeeks);
+  let weeklyAllowance = fullWeekAllowance;
+  let projectedWeeklyAllowance = projectedFullWeekAllowance;
   if (surplusMode === 'carry' && currentWeek && remainingDays > 0) {
     weeklyAllowance = currentWeek.allowance;
     projectedWeeklyAllowance = currentWeek.allowance - (plannedInPeriod * currentWeek.days) / remainingDays;
@@ -652,6 +661,8 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
     weeklyAllowance,
     leftThisWeek: currentWeek ? currentWeek.remaining : null,
     projectedWeeklyAllowance,
+    fullWeekAllowance,
+    projectedFullWeekAllowance,
     plannedTotal,
     plannedInPeriod,
     budgetUsagePercent: getBudgetUsagePercent(variableBudget, totalSpent),
@@ -664,4 +675,33 @@ export function summarizeBudget(data: BudgetInput, today: ISODate): BudgetSummar
     isOverBudget: remainingBudget < -EPSILON,
     isPlanUnderfunded: variableBudget < -EPSILON,
   };
+}
+
+// ---------------------------------------------------------------- Planlanan harcama önizlemesi
+
+export interface PlannedAllowancePreview {
+  /** Bu plan olmadan (diğer planlar dahil) genel haftalık hak. */
+  before: number;
+  /** Bu plan eklendiğinde genel haftalık hak. */
+  after: number;
+  /** Haftalık haktan düşecek tutar (before − after). */
+  reduction: number;
+}
+
+/**
+ * Formdaki planın genel (tam hafta) haftalık hakka etkisi. Düzenlenen plan `excludeId` ile hesaptan çıkarılır,
+ * böylece kendi eski tutarı iki kez sayılmaz. Hak hesaplanamıyorsa (dönem bitti vb.) null.
+ */
+export function previewPlannedAllowance(
+  data: BudgetInput,
+  today: ISODate,
+  candidate: Pick<PlannedExpense, 'amount' | 'targetDate' | 'installments'>,
+  excludeId?: string,
+): PlannedAllowancePreview | null {
+  const others = data.planned.filter((p) => p.id !== excludeId);
+  const before = summarizeBudget({ ...data, planned: others }, today).projectedFullWeekAllowance;
+  const draft: PlannedExpense = { id: '__preview__', name: '', category: 'other', createdAt: '', updatedAt: '', ...candidate };
+  const after = summarizeBudget({ ...data, planned: [...others, draft] }, today).projectedFullWeekAllowance;
+  if (before === null || after === null) return null;
+  return { before: round2(before), after: round2(after), reduction: round2(before - after) };
 }

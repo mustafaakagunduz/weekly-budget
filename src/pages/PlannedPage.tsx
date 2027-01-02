@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CalendarCheck, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { PlannedExpense } from '../types';
 import { useBudget } from '../state/BudgetContext';
-import { getPlannedImpact, plannedFirstInstallment } from '../lib/budget';
+import { getPlannedImpact, plannedFirstInstallment, previewPlannedAllowance } from '../lib/budget';
 import { formatISODate, toISODate } from '../lib/dates';
 import { formatMoney } from '../lib/format';
 import { useI18n } from '../i18n/react';
@@ -118,6 +118,7 @@ export function PlannedPage() {
         title={editing && editing !== 'new' ? t('planned.editTitle') : t('planned.addTitle')}
         initial={editing && editing !== 'new' ? editing : undefined}
         currency={c}
+        previewAllowance={(input) => previewPlannedAllowance(data, today, input, editing && editing !== 'new' ? editing.id : undefined)}
       />
       <ExpenseForm
         open={converting !== null}

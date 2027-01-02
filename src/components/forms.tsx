@@ -23,8 +23,9 @@ import { T, useI18n } from '../i18n/react';
 import type { TFn } from '../i18n/react';
 import { amountToInput, formatMoney, parseAmount, round2 } from '../lib/format';
 import { defaultFirstInstallment, findPossibleDuplicate } from '../lib/budget';
+import type { PlannedAllowancePreview } from '../lib/budget';
 import { AmountInput } from './AmountInput';
-import { Button, Field, Input, Modal, Select, Textarea } from './ui';
+import { Button, Field, Input, Modal, Select, Textarea, cx } from './ui';
 
 export function Callout({ tone = 'warning', children }: { tone?: 'warning' | 'info' | 'error'; children: ReactNode }) {
   const styles = {
@@ -259,13 +260,15 @@ export interface PlannedFormProps {
   title: string;
   initial?: Partial<PlannedInput>;
   currency: CurrencyCode;
+  /** Girilen tutarın tahmini haftalık hakka etkisi (not alanının altında gösterilir). */
+  previewAllowance?: (input: Pick<PlannedInput, 'amount' | 'targetDate' | 'installments'>) => PlannedAllowancePreview | null;
 }
 
 export function PlannedForm(props: PlannedFormProps) {
   return props.open ? <PlannedFormInner {...props} /> : null;
 }
 
-function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }: PlannedFormProps) {
+function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency, previewAllowance }: PlannedFormProps) {
   const [name, setName] = useState(initial?.name ?? '');
   const [amount, setAmount] = useState(initial?.amount ? amountToInput(initial.amount) : '');
   const [targetDate, setTargetDate] = useState(initial?.targetDate ?? '');
@@ -287,6 +290,12 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
     date: targetDate && !isValidISODate(targetDate) ? t('forms.invalidDate') : installment && !targetDate ? t('forms.plannedInstallmentDateRequired') : null,
     count: !installment || (Number.isInteger(countN) && countN >= 2 && countN <= 1000) ? null : t('forms.installmentCountRange'),
   };
+
+  const validForPreview = parsedTotal !== null && parsedTotal > 0 && !errors.date && !errors.count;
+  const preview =
+    previewAllowance && validForPreview
+      ? previewAllowance({ amount: parsedTotal, targetDate: isValidISODate(targetDate) ? targetDate : undefined, installments: installment ? countN : undefined })
+      : null;
 
   const submit = () => {
     setSubmitted(true);
@@ -342,6 +351,24 @@ function PlannedFormInner({ open, onClose, onSubmit, title, initial, currency }:
       <Field label={t('forms.noteOptional')} htmlFor="p-note">
         <Textarea id="p-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2} />
       </Field>
+      {preview && (
+        <div className="grid grid-cols-2 gap-3 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3.5 py-3">
+          <div>
+            <p className="text-[11px] text-zinc-500">{t('forms.plannedAllowanceReduction')}</p>
+            <p className={cx('mt-0.5 text-sm font-semibold tabular-nums', preview.reduction > 0.005 ? 'text-amber-300' : 'text-zinc-300')}>
+              {preview.reduction > 0.005 ? `−${formatMoney(preview.reduction, currency)}` : t('forms.plannedAllowanceNoEffect')}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500">{t('forms.plannedAllowanceNew')}</p>
+            <p className={cx('mt-0.5 text-sm font-semibold tabular-nums', preview.after < 0 ? 'text-rose-300' : 'text-emerald-300')}>
+              {formatMoney(preview.after, currency)}
+              <span className="ml-1.5 text-[11px] font-normal text-zinc-600 line-through">{formatMoney(preview.before, currency)}</span>
+            </p>
+          </div>
+          <p className="col-span-2 text-[11px] text-zinc-600">{t('forms.plannedAllowanceHint')}</p>
+        </div>
+      )}
     </FormShell>
   );
 }

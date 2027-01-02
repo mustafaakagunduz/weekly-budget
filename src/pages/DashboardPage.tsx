@@ -88,6 +88,11 @@ export function DashboardPage({ navigate }: { navigate: (r: Route) => void }) {
                 <p className="mt-3 text-sm text-zinc-400 tabular-nums">
                   {t('dashboard.weekSpent', { spent: money(s.currentWeek.spent) })}
                 </p>
+                {s.fullWeekAllowance !== null && (
+                  <p className="mt-1 text-xs text-zinc-500 tabular-nums">
+                    <T k="dashboard.fullWeekAllowance" values={{ amount: money(s.fullWeekAllowance) }} components={{ hl: <span className="text-zinc-300" /> }} />
+                  </p>
+                )}
               </>
             ) : s.weeklyAllowance === null ? (
               <>
